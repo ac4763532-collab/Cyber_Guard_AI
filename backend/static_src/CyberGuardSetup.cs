@@ -24,7 +24,7 @@ using Microsoft.Win32;
 
 namespace CyberGuard.Installer {
     public class SetupForm : Form {
-        private string serverUrl = "http://127.0.0.1:8000";
+        private string serverUrl = "https://cyberguard-api-7z5k.onrender.com";
         private string deviceId = "";
         private string enrollmentToken = "";
         private bool isSilent = false;
@@ -117,7 +117,7 @@ namespace CyberGuard.Installer {
                 try {
                     string json = File.ReadAllText(statePath);
                     Match mServer = Regex.Match(json, @"""server_url""\s*:\s*""([^""]+)""");
-                    if (mServer.Success && (serverUrl == "http://127.0.0.1:8000" || string.IsNullOrEmpty(serverUrl))) {
+                    if (mServer.Success && (serverUrl == "https://cyberguard-api-7z5k.onrender.com" || string.IsNullOrEmpty(serverUrl))) {
                         serverUrl = mServer.Groups[1].Value.TrimEnd('/');
                     }
                     Match mCol = Regex.Match(json, @"""collector_id""\s*:\s*""([^""]+)""");
