@@ -747,6 +747,34 @@ export function DeviceConnectionWizard({
                 <p className="text-[11px] text-slate-500">
                   The setup application reads this automatically from your downloaded installer or companion package.
                 </p>
+
+                {os === "windows" && (
+                  <div className="pt-3 mt-3 border-t border-slate-800 space-y-2">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-cyan-400 font-semibold">
+                        Windows PowerShell Quick Connect (Recommended):
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const apiOrigin = (import.meta.env.VITE_API_URL || "https://cyberguard-api-7z5k.onrender.com/api/v1").replace(/\/$/, "");
+                          const cmd = `$env:CYBERGUARD_API_URL="${apiOrigin}"; & "$env:USERPROFILE\\Downloads\\CyberGuardSetup.exe" --token ${deviceData.enrollment_token}`;
+                          navigator.clipboard.writeText(cmd);
+                          toast.success("PowerShell connect command copied!");
+                        }}
+                        className="text-cyan-400 hover:text-cyan-300 flex items-center gap-1 font-mono text-[11px]"
+                      >
+                        <Copy size={12} /> Copy Command
+                      </button>
+                    </div>
+                    <div className="p-2.5 rounded bg-slate-900 border border-slate-800 font-mono text-[11px] text-emerald-300 break-all select-all">
+                      {`$env:CYBERGUARD_API_URL="${(import.meta.env.VITE_API_URL || "https://cyberguard-api-7z5k.onrender.com/api/v1").replace(/\/$/, "")}"; & "$env:USERPROFILE\\Downloads\\CyberGuardSetup.exe" --token ${deviceData.enrollment_token}`}
+                    </div>
+                    <p className="text-[11px] text-slate-500">
+                      Open Windows PowerShell, paste this command, and press Enter to connect directly to the CyberGuard server.
+                    </p>
+                  </div>
+                )}
               </div>
             </div>
           )}
