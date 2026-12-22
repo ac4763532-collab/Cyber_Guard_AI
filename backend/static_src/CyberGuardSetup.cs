@@ -253,8 +253,8 @@ namespace CyberGuard.Installer {
             } catch { }
 
             this.Shown += (s, e) => {
-                // If credentials already exist from prior enrollment, verify and reconnect directly
-                if (!string.IsNullOrEmpty(activeCollectorId) && !string.IsNullOrEmpty(activeCredential)) {
+                // Only reuse stored credentials if no new enrollment token was provided
+                if (string.IsNullOrEmpty(enrollmentToken) && !string.IsNullOrEmpty(activeCollectorId) && !string.IsNullOrEmpty(activeCredential)) {
                     UpdateStatus("Checking connection to CyberGuard AI with stored credentials...", 35);
                     Thread reconThread = new Thread(() => {
                         try {
