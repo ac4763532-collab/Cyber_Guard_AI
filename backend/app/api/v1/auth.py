@@ -669,7 +669,6 @@ def refresh(
 )
 def get_me(
     current_user: CurrentUser,
-    db: DBDep,
 ) -> UserRead:
     """
     Return the authenticated user's profile.
@@ -679,13 +678,6 @@ def get_me(
     `is_locked`, `has_password`) and produces a sanitized DTO. Fields
     not declared on `UserRead` are silently dropped.
     """
-    from app.models.analyst import AnalystProfile
-    analyst_profile = db.execute(
-        select(AnalystProfile).where(AnalystProfile.user_id == current_user.id)
-    ).scalar_one_or_none()
-    if analyst_profile and current_user.role not in ("analyst", "organizer", "org_admin", "admin"):
-        current_user.role = "analyst"
-        db.commit()
     return UserRead.model_validate(current_user)
 
 
