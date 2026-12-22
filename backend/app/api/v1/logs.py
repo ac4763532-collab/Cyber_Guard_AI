@@ -7,11 +7,15 @@ Linux syslog/journald, SSH authentication logs, and database audit logs.
 
 from __future__ import annotations
 
+import csv
+import hashlib
+import io
+import json
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
@@ -260,3 +264,141 @@ def list_log_events(
             "process_name": summary_info["process_display"] or e.process_name,
         })
     return res_list
+
+
+def _parse_log_entries(text: str, filename: str = "") -> list[dict[str, Any]]:
+    """Parse uploaded log text (JSON, CSV, or plain log lines) into normalized dicts."""
+    stripped = text.strip()
+    if not stripped:
+        return []
+
+    lower_name = filename.lower()
+
+    # 1. Try JSON (array or single object)
+    if lower_name.endswith(".json") or stripped.startswith("[") or stripped.startswith("{"):
+        try:
+            parsed = json.loads(stripped)
+            if isinstance(parsed, dict):
+                return [parsed]
+            if isinstance(parsed, list):
+                return [item for item in parsed if isinstance(item, dict)]
+        except Exception:
+            pass
+
+    # 2. Try CSV
+    if lower_name.endswith(".csv"):
+        try:
+            reader = csv.DictReader(io.StringIO(stripped))
+            rows = [dict(row) for row in reader if any(row.values())]
+            if rows:
+                return rows
+        except Exception:
+            pass
+
+    # 3. Fallback: line-by-line (supports JSONL or plain text syslog/auth/Windows lines)
+    entries: list[dict[str, Any]] = []
+    for line in stripped.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        if line.startswith("{"):
+            try:
+                obj = json.loads(line)
+                if isinstance(obj, dict):
+                    entries.append(obj)
+                    continue
+            except Exception:
+                pass
+        entries.append({"message": line})
+    return entries[:200]
+
+
+@router.post("/upload", status_code=status.HTTP_201_CREATED, summary="Manually upload log file or raw log lines for analysis")
+async def upload_logs(
+    db: DBDep,
+    current_user: CurrentActiveUser,
+    file: Optional[UploadFile] = File(None),
+    raw_logs: Optional[str] = Form(None),
+) -> dict[str, Any]:
+    content = ""
+    filename = ""
+    if file is not None:
+        raw_bytes = await file.read()
+        content = raw_bytes.decode("utf-8", errors="replace")
+        filename = file.filename or ""
+    elif raw_logs:
+        content = raw_logs
+
+    entries = _parse_log_entries(content, filename)
+    if not entries:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="No valid log entries found. Upload a .log, .txt, .json, or .csv file, or paste log lines.",
+        )
+
+    workspace = _get_user_workspace(db, current_user)
+
+    from app.agents.base import AgentContext
+    from app.agents.log_analysis import LogAnalysisAgent
+
+    agent = LogAnalysisAgent(config={})
+    now = datetime.now(timezone.utc)
+    ingested = 0
+    flagged = 0
+
+    for idx, entry in enumerate(entries):
+        msg = str(entry.get("message") or entry.get("raw") or entry.get("log") or json.dumps(entry))
+        msg_lower = msg.lower()
+
+        event_type = str(entry.get("event_type") or (
+            "failed_login" if any(k in msg_lower for k in ["failed password", "invalid user", "authentication failure", "4625", "failed login"]) else
+            "privilege_escalation" if any(k in msg_lower for k in ["sudo", "privilege", "4672", "root", "admin"]) else
+            "manual_log_entry"
+        ))
+        outcome = str(entry.get("outcome") or ("failure" if "fail" in msg_lower or "denied" in msg_lower or "error" in msg_lower else "success"))
+        severity_str = str(entry.get("severity") or ("HIGH" if "critical" in msg_lower or "sudo" in msg_lower else "MEDIUM" if "fail" in msg_lower or "error" in msg_lower else "INFO")).upper()
+        try:
+            severity = EventSeverity(severity_str)
+        except Exception:
+            severity = EventSeverity.INFO
+
+        fp_raw = f"manual-log|{workspace.id}|{now.isoformat()}|{idx}|{msg[:120]}"
+        fp = hashlib.sha256(fp_raw.encode("utf-8")).hexdigest()
+
+        event = SecurityEvent(
+            workspace_id=workspace.id,
+            source_id=None,
+            event_time=now,
+            severity=severity,
+            category=EventCategory.AUTHENTICATION if "login" in event_type or "auth" in msg_lower else EventCategory.PROCESS,
+            event_type=event_type,
+            action=str(entry.get("action") or "log_ingest"),
+            outcome=outcome,
+            fingerprint=fp,
+            username=entry.get("username") or entry.get("user"),
+            hostname=entry.get("hostname") or entry.get("host") or "manual-upload",
+            source_ip=entry.get("source_ip") or entry.get("ip"),
+            process_name=entry.get("process_name") or entry.get("process"),
+            raw_payload={"message": msg, **entry},
+            normalized_payload={"source": "manual_upload", "filename": filename or "pasted_logs"},
+        )
+        db.add(event)
+        db.flush()
+
+        ctx = AgentContext(db=db, event=event, source=None, workspace_id=workspace.id)
+        res = agent.process(ctx)
+        if res.findings:
+            flagged += 1
+            for f in res.findings:
+                f.workspace_id = workspace.id
+                db.add(f)
+
+        ingested += 1
+
+    db.commit()
+    return {
+        "status": "ok",
+        "ingested": ingested,
+        "flagged": flagged,
+        "message": f"Analyzed {ingested} log entries ({flagged} flagged).",
+    }

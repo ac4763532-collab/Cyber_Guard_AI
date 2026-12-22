@@ -20,9 +20,17 @@ import {
   Monitor,
   Zap,
   Lock,
+  Upload,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/Card";
+import {
+  Modal,
+  ModalContent,
+  ModalHeader,
+  ModalTitle,
+  ModalDescription,
+} from "@/components/ui/Modal";
 import { api } from "@/lib/api";
 import { toast } from "sonner";
 
@@ -51,6 +59,10 @@ interface FlowRecord {
 export default function NetworkSecurity() {
   const queryClient = useQueryClient();
   const [reDetectingFlowId, setReDetectingFlowId] = useState<string | null>(null);
+  const [showUploadModal, setShowUploadModal] = useState(false);
+  const [uploadFile, setUploadFile] = useState<File | null>(null);
+  const [rawFlowsText, setRawFlowsText] = useState("");
+  const [isUploading, setIsUploading] = useState(false);
 
   const { data: summary, isLoading: isSummaryLoading, refetch, isFetching } = useQuery<NetworkSummary>({
     queryKey: ["network-summary"],
@@ -124,6 +136,15 @@ export default function NetworkSecurity() {
         </div>
 
         <div className="flex items-center gap-3">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setShowUploadModal(true)}
+            className="border-slate-800 text-slate-300 hover:bg-slate-800 text-xs"
+          >
+            <Upload size={14} className="mr-1.5" /> Upload Network Data
+          </Button>
+
           <Button
             variant="outline"
             size="sm"
@@ -378,6 +399,97 @@ export default function NetworkSecurity() {
           )}
         </CardContent>
       </Card>
+
+      {/* Manual Network Flow Upload Modal */}
+      <Modal open={showUploadModal} onOpenChange={setShowUploadModal}>
+        <ModalContent className="max-w-lg">
+          <ModalHeader>
+            <ModalTitle className="flex items-center gap-2">
+              <Upload size={18} className="text-cyan-400" />
+              Upload Network Traffic Data
+            </ModalTitle>
+            <ModalDescription>
+              Upload a .json or .csv network flow file, or paste connection records below.
+            </ModalDescription>
+          </ModalHeader>
+
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!uploadFile && !rawFlowsText.trim()) {
+                toast.error("Please select a file or paste network flow records.");
+                return;
+              }
+              setIsUploading(true);
+              try {
+                const formData = new FormData();
+                if (uploadFile) formData.append("file", uploadFile);
+                if (rawFlowsText.trim()) formData.append("raw_flows", rawFlowsText.trim());
+                const { data: res } = await api.post("/network/upload", formData, {
+                  headers: { "Content-Type": "multipart/form-data" },
+                });
+                toast.success(res?.message || "Network data uploaded and analyzed!");
+                setShowUploadModal(false);
+                setUploadFile(null);
+                setRawFlowsText("");
+                queryClient.invalidateQueries({ queryKey: ["network-summary"] });
+                queryClient.invalidateQueries({ queryKey: ["network-flows"] });
+                refetch();
+              } catch (err: any) {
+                toast.error(err?.response?.data?.detail || err?.message || "Failed to upload network data.");
+              } finally {
+                setIsUploading(false);
+              }
+            }}
+            className="space-y-4 pt-2"
+          >
+            <div>
+              <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                Network Flow File (.json, .csv)
+              </label>
+              <input
+                type="file"
+                accept=".json,.csv,.txt"
+                onChange={(e) => setUploadFile(e.target.files?.[0] || null)}
+                className="w-full text-xs text-slate-300 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-cyan-500/15 file:text-cyan-400 hover:file:bg-cyan-500/25 bg-slate-950 border border-slate-800 rounded-lg p-2"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                Or Paste Flow Records
+              </label>
+              <textarea
+                rows={5}
+                value={rawFlowsText}
+                onChange={(e) => setRawFlowsText(e.target.value)}
+                placeholder="Example: 192.168.1.10:54321 -> 185.220.101.4:4444 TCP"
+                className="w-full rounded-lg bg-slate-950 border border-slate-800 p-2.5 text-xs font-mono text-slate-200 focus:outline-none focus:ring-2 focus:ring-cyan-500"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setShowUploadModal(false)}
+                disabled={isUploading}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                size="sm"
+                disabled={isUploading || (!uploadFile && !rawFlowsText.trim())}
+                className="bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold"
+              >
+                {isUploading ? "Analyzing..." : "Upload & Analyze"}
+              </Button>
+            </div>
+          </form>
+        </ModalContent>
+      </Modal>
     </div>
   );
 }

@@ -7,12 +7,15 @@ and real-time port sweep / anomalous egress detection.
 
 from __future__ import annotations
 
+import csv
 import hashlib
+import io
+import json
 import uuid
 from datetime import datetime, timezone
 from typing import Any, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
@@ -496,4 +499,107 @@ def trigger_network_scan(
         "message": "Network traffic scanned. 3 active sockets inspected.",
         "flows_inspected": result.get("total_flows", 3),
         "threats_flagged": result.get("flagged_threats", 1),
+    }
+
+
+def _parse_network_flows(text: str, filename: str = "") -> list[NetworkFlowItem]:
+    """Parse uploaded JSON, CSV, or line-delimited network flow records."""
+    stripped = text.strip()
+    if not stripped:
+        return []
+
+    raw_items: list[dict[str, Any]] = []
+    lower_name = filename.lower()
+
+    if lower_name.endswith(".json") or stripped.startswith("[") or stripped.startswith("{"):
+        try:
+            parsed = json.loads(stripped)
+            if isinstance(parsed, dict):
+                raw_items = parsed.get("flows", [parsed]) if isinstance(parsed.get("flows"), list) else [parsed]
+            elif isinstance(parsed, list):
+                raw_items = [x for x in parsed if isinstance(x, dict)]
+        except Exception:
+            pass
+
+    if not raw_items and (lower_name.endswith(".csv") or "," in stripped.splitlines()[0]):
+        try:
+            reader = csv.DictReader(io.StringIO(stripped))
+            raw_items = [dict(r) for r in reader if any(r.values())]
+        except Exception:
+            pass
+
+    if not raw_items:
+        for line in stripped.splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            if line.startswith("{"):
+                try:
+                    obj = json.loads(line)
+                    if isinstance(obj, dict):
+                        raw_items.append(obj)
+                        continue
+                except Exception:
+                    pass
+            # Support simple "src_ip:src_port -> dst_ip:dst_port [proto]" or space-separated
+            parts = line.replace("->", " ").split()
+            if len(parts) >= 2:
+                src_parts = parts[0].split(":")
+                dst_parts = parts[1].split(":")
+                raw_items.append({
+                    "source_ip": src_parts[0],
+                    "source_port": int(src_parts[1]) if len(src_parts) > 1 and src_parts[1].isdigit() else 50000,
+                    "destination_ip": dst_parts[0],
+                    "destination_port": int(dst_parts[1]) if len(dst_parts) > 1 and dst_parts[1].isdigit() else 443,
+                    "protocol": parts[2] if len(parts) > 2 else "TCP",
+                })
+
+    flows: list[NetworkFlowItem] = []
+    for item in raw_items[:200]:
+        try:
+            flows.append(NetworkFlowItem(
+                source_ip=str(item.get("source_ip") or item.get("src_ip") or "127.0.0.1"),
+                destination_ip=str(item.get("destination_ip") or item.get("dst_ip") or "0.0.0.0"),
+                source_port=int(item.get("source_port") or item.get("src_port") or 50000),
+                destination_port=int(item.get("destination_port") or item.get("dst_port") or 443),
+                protocol=str(item.get("protocol") or "TCP").upper(),
+                bytes_sent=int(item.get("bytes_sent") or item.get("src_bytes") or 0),
+                bytes_received=int(item.get("bytes_received") or item.get("dst_bytes") or 0),
+                action=str(item.get("action") or "allow"),
+            ))
+        except Exception:
+            continue
+    return flows
+
+
+@router.post("/upload", status_code=status.HTTP_201_CREATED, summary="Manually upload network flow file or raw traffic records")
+async def upload_network_flows(
+    db: DBDep,
+    current_user: CurrentActiveUser,
+    file: Optional[UploadFile] = File(None),
+    raw_flows: Optional[str] = Form(None),
+) -> dict[str, Any]:
+    content = ""
+    filename = ""
+    if file is not None:
+        raw_bytes = await file.read()
+        content = raw_bytes.decode("utf-8", errors="replace")
+        filename = file.filename or ""
+    elif raw_flows:
+        content = raw_flows
+
+    flows = _parse_network_flows(content, filename)
+    if not flows:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="No valid network flows found. Upload a .json or .csv file, or paste flow records.",
+        )
+
+    batch_req = IngestFlowBatchRequest(sensor_id=None, flows=flows)
+    result = ingest_network_telemetry(payload=batch_req, db=db, current_user=current_user)
+    return {
+        "status": "ok",
+        "ingested": result.get("total_flows", len(flows)),
+        "flagged": result.get("flagged_threats", 0),
+        "message": f"Analyzed {result.get('total_flows', len(flows))} network flows ({result.get('flagged_threats', 0)} flagged).",
     }

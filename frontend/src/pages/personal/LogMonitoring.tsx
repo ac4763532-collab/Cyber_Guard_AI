@@ -30,10 +30,18 @@ import {
   Folder,
   Laptop,
   User,
+  Upload,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/Card";
+import {
+  Modal,
+  ModalContent,
+  ModalHeader,
+  ModalTitle,
+  ModalDescription,
+} from "@/components/ui/Modal";
 import { api } from "@/lib/api";
 import { toast } from "sonner";
 import { SecurityEventDetailsDrawer } from "@/components/events/SecurityEventDetailsDrawer";
@@ -79,6 +87,10 @@ export default function LogMonitoring() {
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedEventId, setSelectedEventId] = useState<string | null>(null);
   const [reDetectingLogId, setReDetectingLogId] = useState<string | null>(null);
+  const [showUploadModal, setShowUploadModal] = useState(false);
+  const [uploadFile, setUploadFile] = useState<File | null>(null);
+  const [rawLogsText, setRawLogsText] = useState("");
+  const [isUploading, setIsUploading] = useState(false);
 
   const { data, isLoading, refetch, isFetching } = useQuery<LogSummaryData>({
     queryKey: ["log-summary"],
@@ -206,6 +218,14 @@ export default function LogMonitoring() {
         </div>
 
         <div className="flex items-center gap-2">
+          <Button
+            size="sm"
+            onClick={() => setShowUploadModal(true)}
+            className="bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs shadow-lg shadow-cyan-500/20"
+          >
+            <Upload size={14} className="mr-1.5" /> Upload Logs
+          </Button>
+
           <Button
             variant="outline"
             size="sm"
@@ -510,6 +530,95 @@ export default function LogMonitoring() {
         isOpen={Boolean(selectedEventId)}
         onClose={() => setSelectedEventId(null)}
       />
+
+      {/* Manual Log Upload Modal */}
+      <Modal open={showUploadModal} onOpenChange={setShowUploadModal}>
+        <ModalContent className="max-w-lg">
+          <ModalHeader>
+            <ModalTitle className="flex items-center gap-2">
+              <Upload size={18} className="text-cyan-400" />
+              Upload Logs for Analysis
+            </ModalTitle>
+            <ModalDescription>
+              Upload a .log, .txt, .json, or .csv file, or paste raw log lines below.
+            </ModalDescription>
+          </ModalHeader>
+
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!uploadFile && !rawLogsText.trim()) {
+                toast.error("Please select a log file or paste log lines.");
+                return;
+              }
+              setIsUploading(true);
+              try {
+                const formData = new FormData();
+                if (uploadFile) formData.append("file", uploadFile);
+                if (rawLogsText.trim()) formData.append("raw_logs", rawLogsText.trim());
+                const { data: res } = await api.post("/logs/upload", formData, {
+                  headers: { "Content-Type": "multipart/form-data" },
+                });
+                toast.success(res?.message || "Logs uploaded and analyzed!");
+                setShowUploadModal(false);
+                setUploadFile(null);
+                setRawLogsText("");
+                refetch();
+              } catch (err: any) {
+                toast.error(err?.response?.data?.detail || err?.message || "Failed to upload logs.");
+              } finally {
+                setIsUploading(false);
+              }
+            }}
+            className="space-y-4 pt-2"
+          >
+            <div>
+              <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                Log File (.log, .txt, .json, .csv)
+              </label>
+              <input
+                type="file"
+                accept=".log,.txt,.json,.csv"
+                onChange={(e) => setUploadFile(e.target.files?.[0] || null)}
+                className="w-full text-xs text-slate-300 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-cyan-500/15 file:text-cyan-400 hover:file:bg-cyan-500/25 bg-slate-950 border border-slate-800 rounded-lg p-2"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                Or Paste Raw Log Lines
+              </label>
+              <textarea
+                rows={5}
+                value={rawLogsText}
+                onChange={(e) => setRawLogsText(e.target.value)}
+                placeholder="Example: Failed password for invalid user admin from 185.220.101.4 port 55211 ssh2"
+                className="w-full rounded-lg bg-slate-950 border border-slate-800 p-2.5 text-xs font-mono text-slate-200 focus:outline-none focus:ring-2 focus:ring-cyan-500"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setShowUploadModal(false)}
+                disabled={isUploading}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                size="sm"
+                disabled={isUploading || (!uploadFile && !rawLogsText.trim())}
+                className="bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold"
+              >
+                {isUploading ? "Analyzing..." : "Upload & Analyze"}
+              </Button>
+            </div>
+          </form>
+        </ModalContent>
+      </Modal>
     </div>
   );
 }
