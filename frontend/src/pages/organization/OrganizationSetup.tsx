@@ -65,7 +65,7 @@ export default function OrganizationSetup() {
     <div className="max-w-4xl mx-auto py-10 space-y-8 animate-in fade-in duration-300">
       <div className="text-center space-y-2">
         <span className="text-xs font-bold uppercase tracking-wider text-cyan-400 bg-cyan-500/10 border border-cyan-500/30 px-3 py-1 rounded-full">
-          Page 38 • Enterprise Onboarding
+          Enterprise Onboarding
         </span>
         <h1 className="text-3xl font-black text-slate-100 tracking-tight">
           Organization Security Environment Setup

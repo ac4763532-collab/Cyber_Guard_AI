@@ -119,7 +119,7 @@ export default function MyRoomsAndInvitations() {
         <div>
           <div className="flex items-center gap-2">
             <span className="text-xs font-bold uppercase tracking-wider text-cyan-400 bg-cyan-500/10 border border-cyan-500/30 px-2 py-0.5 rounded-full">
-              Page 57 • Room Workspace
+              Room Workspace
             </span>
           </div>
           <h1 className="text-3xl font-black tracking-tight text-slate-100 mt-2">

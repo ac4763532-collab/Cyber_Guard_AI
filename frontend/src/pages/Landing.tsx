@@ -88,22 +88,6 @@ export default function Landing() {
               Explore Platform
             </Button>
           </div>
-
-          {/* Minimalist Live Metric Indicators */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 pt-8 max-w-xl mx-auto text-center">
-            <div className="p-3 rounded-xl bg-white/60 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-800/80 shadow-xs">
-              <p className="text-lg font-black text-cyan-600 dark:text-cyan-400 font-mono">99.98%</p>
-              <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mt-0.5">Anomaly Precision</p>
-            </div>
-            <div className="p-3 rounded-xl bg-white/60 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-800/80 shadow-xs">
-              <p className="text-lg font-black text-emerald-600 dark:text-emerald-400 font-mono">&lt; 45ms</p>
-              <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mt-0.5">Correlation Speed</p>
-            </div>
-            <div className="col-span-2 sm:col-span-1 p-3 rounded-xl bg-white/60 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-800/80 shadow-xs">
-              <p className="text-lg font-black text-blue-600 dark:text-blue-400 font-mono">Zero-Trust</p>
-              <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mt-0.5">Cryptographic Mesh</p>
-            </div>
-          </div>
         </section>
 
         {/* ── 2. Three Security Experiences ─────────────────────────── */}

@@ -315,36 +315,34 @@ export default function AnalystRegister() {
 
         {/* ── Progress Steps ─────────────────────────────────────────────── */}
         <div className="mb-8">
-          <div className="relative">
-            <div className="absolute top-3 left-0 right-0 h-1 bg-slate-200 dark:bg-slate-700" />
-            {STEPS.map((step, _index) => (
-              <div key={step.id} className="relative flex items-center justify-center">
+          <div className="relative flex items-start justify-between">
+            <div className="absolute top-3 left-12 right-12 h-0.5 bg-slate-200 dark:bg-slate-800" />
+            {STEPS.map((step) => (
+              <div key={step.id} className="relative flex flex-col items-center flex-1">
                 <div className={cn(
                   "w-6 h-6 rounded-full border-2 flex items-center justify-center z-10 transition-all",
                   getStepStatus(step.id) === "completed"
                     ? "bg-brand-500 border-brand-500 text-white"
                     : getStepStatus(step.id) === "active"
-                    ? "border-brand-500 text-brand-500 bg-white dark:bg-slate-900"
-                    : "border-slate-300 dark:border-slate-600 text-slate-400 bg-white dark:bg-slate-900"
+                    ? "border-brand-500 text-brand-500 bg-white dark:bg-slate-950"
+                    : "border-slate-300 dark:border-slate-700 text-slate-400 bg-white dark:bg-slate-950"
                 )}>
                   {getStepStatus(step.id) === "completed" ? (
                     <CheckCircle className="w-4 h-4" />
                   ) : (
-                    <span className="text-sm font-bold">{step.id}</span>
+                    <span className="text-xs font-bold">{step.id}</span>
                   )}
                 </div>
-                <div className="mt-2 text-center w-32 px-2">
+                <div className="mt-2 text-center px-2">
                   <p className={cn(
-                    "text-sm font-medium",
-                    getStepStatus(step.id) === "active"
-                      ? "text-brand-500"
-                      : getStepStatus(step.id) === "completed"
+                    "text-xs sm:text-sm font-semibold",
+                    getStepStatus(step.id) === "active" || getStepStatus(step.id) === "completed"
                       ? "text-brand-500"
                       : "text-slate-500 dark:text-slate-400"
                   )}>
                     {step.label}
                   </p>
-                  <p className="text-xs text-slate-400 dark:text-slate-500 mt-0.5">
+                  <p className="text-[11px] text-slate-400 dark:text-slate-500 mt-0.5 hidden sm:block">
                     {step.description}
                   </p>
                 </div>
