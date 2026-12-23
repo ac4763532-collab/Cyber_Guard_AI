@@ -26,7 +26,7 @@ export function SEO({
   structuredData,
 }: SEOProps) {
   const location = useLocation();
-  const origin = typeof window !== "undefined" ? window.location.origin : "https://cyberguard-api-7z5k.onrender.com";
+  const origin = typeof window !== "undefined" ? window.location.origin : "https://cyberguard-nz79.onrender.com";
   const canonicalUrl = `${origin}${canonicalPath || location.pathname}`;
   const fullTitle = title.includes("CyberGuard") ? title : `${title} | CyberGuard AI`;
 

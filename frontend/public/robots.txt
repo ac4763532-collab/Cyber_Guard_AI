@@ -24,4 +24,4 @@ Disallow: /organization/dashboard
 Disallow: /organization/rooms
 
 # Host & Sitemap
-Sitemap: https://cyberguard-api-7z5k.onrender.com/sitemap.xml
+Sitemap: https://cyberguard-nz79.onrender.com/sitemap.xml

@@ -25,8 +25,10 @@ def test_full_pipeline():
     assert health_data.get("status") in ["healthy", "ok"], f"Unhealthy status: {health_data}"
     print("    -> Health check PASS (Database connected)")
 
-    # 2. Register a dedicated test user
+    # 2. Register a dedicated test user (mark email OTP-verified for E2E test)
+    from app.api.v1.auth import _VERIFIED_REG_EMAILS
     test_email = f"prod_verify_{uuid.uuid4().hex[:8]}@cyberguardai.com"
+    _VERIFIED_REG_EMAILS[test_email] = datetime.now(timezone.utc) + timedelta(minutes=15)
     test_password = "SecurePassword123!"
     print(f"\n[+] 2. Registering production test user ({test_email})...")
     reg_res = client.post("/api/v1/auth/register", json={
