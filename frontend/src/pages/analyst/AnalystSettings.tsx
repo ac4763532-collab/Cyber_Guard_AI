@@ -32,16 +32,20 @@ export default function AnalystSettings() {
 
   // Form states
   const [payoutMethod, setPayoutMethod] = useState("bank_transfer");
-  const [bankAccount, setBankAccount] = useState("**** **** **** 8821");
-  const [routingNumber, setRoutingNumber] = useState("121000358");
+  const [bankAccount, setBankAccount] = useState("");
+  const [routingNumber, setRoutingNumber] = useState("");
   const [emailAlerts, setEmailAlerts] = useState(true);
   const [criticalSms, setCriticalSms] = useState(true);
   const [autoAcceptSla, setAutoAcceptSla] = useState(false);
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
+    localStorage.setItem(
+      `cg_analyst_prefs_${user?.id || "default"}`,
+      JSON.stringify({ payoutMethod, emailAlerts, criticalSms, autoAcceptSla })
+    );
     setSaved(true);
-    toast.success("Analyst settings updated successfully.");
+    toast.success("Analyst preferences saved.");
     setTimeout(() => setSaved(false), 3000);
   };
 
@@ -49,8 +53,8 @@ export default function AnalystSettings() {
     <div className="space-y-8 animate-in fade-in duration-300">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-slate-800 pb-6">
         <div>
-          <span className="text-xs font-bold uppercase tracking-wider text-emerald-400 bg-emerald-500/10 border border-emerald-500/30 px-2 py-0.5 rounded-full">
-            Page 36 • Analyst Workspace
+          <span className="text-xs font-bold uppercase tracking-wider text-emerald-400 bg-emerald-500/10 border border-emerald-500/30 px-2.5 py-0.5 rounded-full">
+            Analyst Workspace
           </span>
           <h1 className="text-3xl font-black text-slate-100 tracking-tight mt-2">
             Analyst Preferences & Settings

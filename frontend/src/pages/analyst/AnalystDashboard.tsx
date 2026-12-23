@@ -64,7 +64,7 @@ export default function AnalystDashboard() {
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-slate-800 pb-6">
         <div>
           <span className="text-xs font-bold uppercase tracking-wider text-emerald-400 bg-emerald-500/10 border border-emerald-500/30 px-2 py-0.5 rounded-full">
-            Page 25 • Analyst Portal
+            Analyst Portal
           </span>
           <h1 className="text-3xl font-black text-slate-100 tracking-tight mt-2">
             Analyst Operations Center

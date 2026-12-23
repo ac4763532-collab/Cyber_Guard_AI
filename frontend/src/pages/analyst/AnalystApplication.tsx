@@ -32,7 +32,7 @@ export default function AnalystApplication() {
     <div className="max-w-3xl mx-auto space-y-6 animate-in fade-in duration-300">
       <div className="border-b border-slate-800 pb-5">
         <span className="text-xs font-bold uppercase tracking-wider text-emerald-400 bg-emerald-500/10 border border-emerald-500/30 px-2 py-0.5 rounded-full">
-          Page 22 • Analyst Pathway
+          Analyst Pathway
         </span>
         <h1 className="text-3xl font-black text-slate-100 tracking-tight mt-2">
           Security Analyst Application
