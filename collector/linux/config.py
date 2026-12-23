@@ -10,7 +10,7 @@ CONFIG_FILE = Path(__file__).parent / "collector_config.json"
 
 class CollectorConfig:
     def __init__(self):
-        self.api_base_url = os.environ.get("CYBERGUARD_API_URL", "http://localhost:8000/api/v1")
+        self.api_base_url = os.environ.get("CYBERGUARD_API_URL", "https://cyberguard-api-7z5k.onrender.com/api/v1")
         self.enrollment_token = os.environ.get("CYBERGUARD_ENROLL_TOKEN", "")
         self.collector_id = None
         self.collector_credential = None
