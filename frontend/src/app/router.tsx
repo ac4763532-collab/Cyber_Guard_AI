@@ -157,7 +157,7 @@ const router = createBrowserRouter([
   // ── 4. ORGANIZATION WORKSPACE (Role: 'organizer', 'org_admin') ────────────────
   {
     element: (
-      <ProtectedRoute allowedRoles={["organizer"]}>
+      <ProtectedRoute allowedRoles={["organizer", "org_admin"]}>
         <AppShell />
       </ProtectedRoute>
     ),

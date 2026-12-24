@@ -38,7 +38,6 @@ export default function OrganizationRooms() {
 
   // Create Room State
   const [newRoomName, setNewRoomName] = useState("");
-  const [newRoomCode, setNewRoomCode] = useState("");
   const [newRoomDesc, setNewRoomDesc] = useState("");
   const [newRoomPassword, setNewRoomPassword] = useState("");
 
@@ -56,24 +55,23 @@ export default function OrganizationRooms() {
   const createMutation = useMutation({
     mutationFn: async () => {
       return await api.post("/rooms", {
-        name: newRoomName,
-        code: newRoomCode,
-        description: newRoomDesc,
-        password: newRoomPassword || undefined,
-        is_private: true
+        name: newRoomName.trim(),
+        description: newRoomDesc.trim() || undefined,
+        join_policy: newRoomPassword.trim() ? "direct" : "invite_only",
+        password: newRoomPassword.trim() || undefined,
       });
     },
     onSuccess: () => {
       toast.success("Security room created successfully.");
       setShowCreateModal(false);
       setNewRoomName("");
-      setNewRoomCode("");
       setNewRoomDesc("");
       setNewRoomPassword("");
       queryClient.invalidateQueries({ queryKey: ["org-rooms-all"] });
     },
     onError: (err: any) => {
-      toast.error(err?.message || "Failed to create security room.");
+      const detail = err?.response?.data?.detail || err?.message;
+      toast.error(typeof detail === "string" ? detail : "Failed to create security room.");
     }
   });
 
@@ -81,7 +79,8 @@ export default function OrganizationRooms() {
     mutationFn: async () => {
       if (!selectedRoomId) return;
       return await api.post(`/rooms/${selectedRoomId}/invitations`, {
-        invited_public_user_id: invitePublicUserId
+        public_user_id: invitePublicUserId.trim(),
+        role: "member",
       });
     },
     onSuccess: () => {
@@ -90,13 +89,14 @@ export default function OrganizationRooms() {
       setInvitePublicUserId("");
     },
     onError: (err: any) => {
-      toast.error(err?.message || "Failed to send room invitation.");
+      const detail = err?.response?.data?.detail || err?.message;
+      toast.error(typeof detail === "string" ? detail : "Failed to send room invitation.");
     }
   });
 
   const filteredRooms = rooms.filter(r => 
     (r as any).name?.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    (r as any).code?.toLowerCase().includes(searchQuery.toLowerCase())
+    (r as any).public_room_id?.toLowerCase().includes(searchQuery.toLowerCase())
   );
 
   return (
@@ -153,11 +153,11 @@ export default function OrganizationRooms() {
               <CardHeader className="pb-3">
                 <div className="flex items-center justify-between">
                   <span className="font-mono text-xs font-bold text-cyan-400 bg-cyan-500/10 border border-cyan-500/20 px-2 py-0.5 rounded">
-                    {room.code}
+                    {room.public_room_id}
                   </span>
                   <div className="flex items-center gap-1.5 text-xs text-slate-400">
                     <Users className="w-3.5 h-3.5" />
-                    {room.members?.length || 1}
+                    {room.member_count ?? 1}
                   </div>
                 </div>
                 <CardTitle className="text-slate-100 text-base mt-2">{room.name}</CardTitle>
@@ -205,16 +205,7 @@ export default function OrganizationRooms() {
             />
           </div>
           <div>
-            <label className="text-xs font-semibold text-slate-300 block mb-1">Room Code (unique)</label>
-            <Input
-              placeholder="e.g. SEC-WAR-402"
-              value={newRoomCode}
-              onChange={(e) => setNewRoomCode(e.target.value)}
-              className="bg-slate-950 border-slate-800 text-slate-200 text-sm"
-            />
-          </div>
-          <div>
-            <label className="text-xs font-semibold text-slate-300 block mb-1">Optional Entry Password</label>
+            <label className="text-xs font-semibold text-slate-300 block mb-1">Optional Entry Password (min 4 chars)</label>
             <Input
               type="password"
               placeholder="Leave blank for open internal join"
@@ -239,7 +230,7 @@ export default function OrganizationRooms() {
             </Button>
             <Button
               onClick={() => createMutation.mutate()}
-              disabled={createMutation.isPending || !newRoomName || !newRoomCode}
+              disabled={createMutation.isPending || newRoomName.trim().length < 2}
               className="bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs"
             >
               {createMutation.isPending ? "Creating..." : "Create Room"}

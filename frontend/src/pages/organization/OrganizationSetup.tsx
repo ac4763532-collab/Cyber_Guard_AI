@@ -43,19 +43,17 @@ export default function OrganizationSetup() {
   const handleCompleteSetup = async () => {
     setIsSubmitting(true);
     try {
-      // Create initial room
+      // Create initial room using valid RoomCreate schema
       await api.post("/rooms", {
-        name: defaultRoomName,
-        code: defaultRoomCode,
-        description: "Primary incident triage and security collaboration space",
-        password: "DefaultOrgPassword123!",
-        is_private: true
+        name: defaultRoomName.trim() || "War Room Alpha",
+        description: `Primary incident triage space for ${departments.join(", ")}`,
+        join_policy: "invite_only",
       });
       toast.success("Organization environment successfully initialized.");
       navigate("/organization/dashboard");
     } catch (err: any) {
-      toast.error(err?.message || "Failed to initialize security room. Proceeding to dashboard.");
-      navigate("/organization/dashboard");
+      const detail = err?.response?.data?.detail || err?.message;
+      toast.error(typeof detail === "string" ? detail : "Failed to initialize security room.");
     } finally {
       setIsSubmitting(false);
     }

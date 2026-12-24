@@ -29,18 +29,23 @@ import { useAuth } from "@/auth/AuthProvider";
 
 interface RoomSummary {
   id: string;
-  code: string;
+  public_room_id: string;
   name: string;
   description: string | null;
   member_count: number;
 }
 
 interface OrgDashboardData {
-  active_rooms: number;
+  organization_name: string;
+  total_employees: number;
   enrolled_devices: number;
-  open_alerts: number;
-  engaged_analysts: number;
-  recent_rooms: RoomSummary[];
+  online_devices: number;
+  offline_devices: number;
+  active_rooms: number;
+  active_alerts: number;
+  open_incidents: number;
+  critical_findings: number;
+  analyst_assignments: number;
 }
 
 export default function OrganizationDashboard() {
@@ -56,7 +61,14 @@ export default function OrganizationDashboard() {
     refetchInterval: 10000,
   });
 
-  const rooms = data?.recent_rooms || [];
+  const { data: rooms = [], isLoading: loadingRooms } = useQuery<RoomSummary[]>({
+    queryKey: ["org-dashboard-rooms"],
+    queryFn: async () => {
+      const res = await api.get<RoomSummary[]>("/rooms/me");
+      return Array.isArray(res.data) ? res.data.slice(0, 4) : [];
+    },
+    refetchInterval: 15000,
+  });
 
   return (
     <div className="space-y-8 animate-in fade-in duration-300">
@@ -68,7 +80,9 @@ export default function OrganizationDashboard() {
             Enterprise Center
           </span>
           <h1 className="text-3xl font-black text-slate-100 tracking-tight mt-2">
-            Organization Security Center
+            {data?.organization_name && data.organization_name !== "Personal Workspace (No Organization)"
+              ? data.organization_name
+              : "Organization Security Center"}
           </h1>
           <p className="text-sm text-slate-400 mt-1">
             Enterprise fleet monitoring, incident room collaboration, and specialized security analyst governance.
@@ -127,7 +141,7 @@ export default function OrganizationDashboard() {
           </div>
           <div className="mt-4 flex items-baseline gap-2">
             <span className="text-3xl font-black text-slate-100">
-              {isLoading ? "..." : (data?.open_alerts ?? 0)}
+              {isLoading ? "..." : ((data?.active_alerts ?? 0) + (data?.open_incidents ?? 0))}
             </span>
             <span className="text-xs text-rose-400 font-semibold">Triage required</span>
           </div>
@@ -140,7 +154,7 @@ export default function OrganizationDashboard() {
           </div>
           <div className="mt-4 flex items-baseline gap-2">
             <span className="text-3xl font-black text-slate-100">
-              {isLoading ? "..." : (data?.engaged_analysts ?? 0)}
+              {isLoading ? "..." : (data?.analyst_assignments ?? 0)}
             </span>
             <span className="text-xs text-emerald-400 font-semibold">Contracted experts</span>
           </div>
@@ -161,7 +175,7 @@ export default function OrganizationDashboard() {
             </Button>
           </div>
 
-          {isLoading ? (
+          {loadingRooms ? (
             <div className="p-8 text-center"><Spinner label="Loading rooms..." /></div>
           ) : rooms.length === 0 ? (
             <div className="p-8 rounded-xl bg-slate-900/40 border border-slate-800 text-center">
@@ -185,7 +199,7 @@ export default function OrganizationDashboard() {
                 >
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-mono font-bold text-cyan-400 bg-cyan-500/10 px-2 py-0.5 rounded">
-                      {room.code}
+                      {room.public_room_id}
                     </span>
                     <span className="text-xs text-slate-400">
                       {room.member_count} members

@@ -12,12 +12,16 @@
  */
 
 import { useState, useEffect } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 import { Building, UserCheck, Mail, Lock, Eye, EyeOff, ChevronRight, CheckCircle, AlertCircle, Loader2, Shield, Globe, CreditCard } from "lucide-react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import * as z from "zod";
 import { toast } from "sonner";
+
+import { api, tokenStore } from "@/lib/api";
+import { SimpleModal } from "@/components/ui/Modal";
+import type { TokenResponse } from "@/types";
 
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
@@ -129,10 +133,13 @@ const STEPS = [
 ];
 
 export default function OrganizationCreate() {
-  const navigate = useNavigate();
   const [currentStep, setCurrentStep] = useState(1);
   const [showPassword, setShowPassword] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [showOtpModal, setShowOtpModal] = useState(false);
+  const [otpCode, setOtpCode] = useState("");
+  const [isVerifyingOtp, setIsVerifyingOtp] = useState(false);
+  const [pendingValues, setPendingValues] = useState<OrganizationFormValues | null>(null);
   const [slugAvailable, setSlugAvailable] = useState<"checking" | "available" | "taken" | null>(null);
   const [slugCheckTimeout, setSlugCheckTimeout] = useState<NodeJS.Timeout | null>(null);
 
@@ -215,19 +222,90 @@ export default function OrganizationCreate() {
     }
   };
 
-  const handleSubmit = async (_values: OrganizationFormValues) => {
+  const createOrgAndEnter = async (values: OrganizationFormValues, tokens: TokenResponse) => {
+    tokenStore.set(tokens.access_token, tokens.refresh_token);
+
+    const descParts = [
+      values.description?.trim(),
+      values.industry ? `Industry: ${values.industry}` : "",
+      values.size ? `Size: ${values.size}` : "",
+      values.website ? `Website: ${values.website}` : "",
+    ].filter(Boolean);
+
+    await api.post("/organizations", {
+      name: values.name.trim(),
+      slug: values.slug.trim().toLowerCase(),
+      description: descParts.join(" | ").slice(0, 500) || undefined,
+    });
+
+    toast.success("Organization created successfully! Entering Organization Console...");
+    window.location.href = "/organization/dashboard";
+  };
+
+  const handleSubmit = async (values: OrganizationFormValues) => {
     setIsSubmitting(true);
 
     try {
-      // Simulate API call
-      await new Promise(resolve => setTimeout(resolve, 2500));
-
-      toast.success("Organization created successfully! Redirecting to dashboard...");
-      navigate("/dashboard");
-    } catch (error) {
-      toast.error("Organization creation failed. Please try again.");
+      try {
+        const initRes = await api.post("/auth/register/initiate", {
+          email: values.adminEmail.trim().toLowerCase(),
+          password: values.adminPassword,
+          full_name: values.adminFullName.trim(),
+          role: "organizer",
+        });
+        toast.success(initRes.data?.message || "6-digit verification code sent to your email!");
+        setPendingValues(values);
+        setOtpCode("");
+        setShowOtpModal(true);
+      } catch (initErr: any) {
+        if (initErr?.response?.status === 409) {
+          const loginRes = await api.post<TokenResponse>("/auth/login", {
+            email: values.adminEmail.trim().toLowerCase(),
+            password: values.adminPassword,
+            target_role: "organizer",
+          });
+          await createOrgAndEnter(values, loginRes.data);
+        } else {
+          throw initErr;
+        }
+      }
+    } catch (error: any) {
+      const detail = error?.response?.data?.detail || error?.response?.data?.error?.message || error?.message;
+      toast.error(typeof detail === "string" ? detail : "Organization creation failed. Please check your details and try again.");
     } finally {
       setIsSubmitting(false);
+    }
+  };
+
+  const handleVerifyAndCreate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pendingValues) return;
+    if (otpCode.trim().length !== 6) {
+      toast.error("Please enter the 6-digit verification code.");
+      return;
+    }
+
+    setIsVerifyingOtp(true);
+    try {
+      const email = pendingValues.adminEmail.trim().toLowerCase();
+      await api.post("/auth/register/verify-code", {
+        email,
+        code: otpCode.trim(),
+      });
+
+      const regRes = await api.post<TokenResponse>("/auth/register", {
+        email,
+        password: pendingValues.adminPassword,
+        full_name: pendingValues.adminFullName.trim(),
+        role: "organizer",
+      });
+
+      await createOrgAndEnter(pendingValues, regRes.data);
+    } catch (error: any) {
+      const detail = error?.response?.data?.detail || error?.response?.data?.error?.message || error?.message;
+      toast.error(typeof detail === "string" ? detail : "Verification failed. Please check the code and try again.");
+    } finally {
+      setIsVerifyingOtp(false);
     }
   };
 
@@ -595,7 +673,9 @@ export default function OrganizationCreate() {
         <div className="mt-6 text-center">
           <p className="text-sm text-slate-500 dark:text-slate-400">
             Already have an organization?{" "}
-            <a href="/login" className="text-brand-500 hover:text-brand-600 underline">Sign in</a>
+            <Link to="/login?portal=organizer" className="text-brand-500 hover:text-brand-600 underline font-semibold">
+              Sign in to Organization Console
+            </Link>
           </p>
           <p className="text-xs text-slate-400 dark:text-slate-500 mt-2">
             By creating an organization, you agree to our{" "}
@@ -605,6 +685,46 @@ export default function OrganizationCreate() {
           </p>
         </div>
       </div>
+
+      {/* ── Email OTP Verification Modal ─────────────────────────────────── */}
+      <SimpleModal
+        isOpen={showOtpModal}
+        onClose={() => !isVerifyingOtp && setShowOtpModal(false)}
+        title="Verify Administrator Email"
+      >
+        <form onSubmit={handleVerifyAndCreate} className="space-y-4">
+          <p className="text-sm text-slate-600 dark:text-slate-400">
+            Enter the 6-digit verification code sent to{" "}
+            <span className="font-semibold text-slate-900 dark:text-slate-100">
+              {pendingValues?.adminEmail}
+            </span>{" "}
+            to activate your organization workspace.
+          </p>
+          <Input
+            label="6-Digit Verification Code"
+            type="text"
+            maxLength={6}
+            value={otpCode}
+            onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, ""))}
+            placeholder="000000"
+            className="text-center tracking-widest font-mono text-lg"
+            autoFocus
+          />
+          <div className="flex justify-end gap-2 pt-2">
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={isVerifyingOtp}
+              onClick={() => setShowOtpModal(false)}
+            >
+              Cancel
+            </Button>
+            <Button type="submit" isLoading={isVerifyingOtp}>
+              {isVerifyingOtp ? "Activating..." : "Verify & Create Organization"}
+            </Button>
+          </div>
+        </form>
+      </SimpleModal>
     </div>
   );
 }

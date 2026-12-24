@@ -5,14 +5,13 @@
  * SSO integration, and billing subscription tiers.
  */
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { 
   Building2, 
   Key, 
   ShieldCheck, 
-  Lock, 
   Save, 
-  CheckCircle2, 
   Copy, 
   Check, 
   CreditCard 
@@ -20,18 +19,86 @@ import {
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/Card";
+import { Spinner } from "@/components/ui/Spinner";
+import { api } from "@/lib/api";
 import { toast } from "sonner";
 
+interface OrgSummary {
+  id: string;
+  name: string;
+  slug: string;
+  status: string;
+  subscription_plan: string;
+}
+
+interface OrgDetail extends OrgSummary {
+  description?: string | null;
+}
+
 export default function OrganizationSettings() {
+  const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState<"general" | "keys" | "compliance" | "billing">("general");
   const [copiedKey, setCopiedKey] = useState(false);
+  const [orgName, setOrgName] = useState("");
+  const [orgDescription, setOrgDescription] = useState("");
 
-  const apiKey = "cg_live_sec_9941a87b41e8c04901f481";
+  const { data: orgListData, isLoading: loadingOrgs } = useQuery<{ items: OrgSummary[] }>({
+    queryKey: ["my-organizations-settings"],
+    queryFn: async () => {
+      const res = await api.get<{ items: OrgSummary[] }>("/organizations");
+      return res.data;
+    },
+  });
+
+  const activeOrg = orgListData?.items?.[0] || null;
+
+  const { data: orgDetail } = useQuery<OrgDetail | null>({
+    queryKey: ["org-detail-settings", activeOrg?.id],
+    queryFn: async () => {
+      if (!activeOrg?.id) return null;
+      const res = await api.get<OrgDetail>(`/organizations/${activeOrg.id}`);
+      return res.data;
+    },
+    enabled: !!activeOrg?.id,
+  });
+
+  useEffect(() => {
+    if (orgDetail) {
+      setOrgName(orgDetail.name || "");
+      setOrgDescription(orgDetail.description || "");
+    } else if (activeOrg) {
+      setOrgName(activeOrg.name || "");
+    }
+  }, [orgDetail, activeOrg]);
+
+  const saveMutation = useMutation({
+    mutationFn: async () => {
+      if (!activeOrg?.id) throw new Error("No organization workspace found.");
+      const res = await api.patch(`/organizations/${activeOrg.id}`, {
+        name: orgName.trim(),
+        description: orgDescription.trim() || null,
+      });
+      return res.data;
+    },
+    onSuccess: () => {
+      toast.success("Organization settings updated.");
+      queryClient.invalidateQueries({ queryKey: ["my-organizations-settings"] });
+      queryClient.invalidateQueries({ queryKey: ["org-detail-settings", activeOrg?.id] });
+      queryClient.invalidateQueries({ queryKey: ["org-dashboard"] });
+    },
+    onError: (err: any) => {
+      const detail = err?.response?.data?.detail || err?.message;
+      toast.error(typeof detail === "string" ? detail : "Failed to save settings.");
+    },
+  });
+
+  const orgIdentifier = activeOrg?.id || "Not provisioned yet";
 
   const handleCopy = () => {
-    navigator.clipboard.writeText(apiKey);
+    if (!activeOrg?.id) return;
+    navigator.clipboard.writeText(orgIdentifier);
     setCopiedKey(true);
-    toast.success("Organization API key copied.");
+    toast.success("Organization ID copied.");
     setTimeout(() => setCopiedKey(false), 2000);
   };
 
@@ -52,8 +119,12 @@ export default function OrganizationSettings() {
           </p>
         </div>
 
-        <Button onClick={() => toast.success("Settings saved.")} className="bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs">
-          <Save className="w-4 h-4 mr-1.5" /> Save Configuration
+        <Button
+          onClick={() => saveMutation.mutate()}
+          disabled={saveMutation.isPending || !activeOrg?.id || !orgName.trim()}
+          className="bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs"
+        >
+          <Save className="w-4 h-4 mr-1.5" /> {saveMutation.isPending ? "Saving..." : "Save Configuration"}
         </Button>
       </div>
 
@@ -84,21 +155,41 @@ export default function OrganizationSettings() {
         })}
       </div>
 
-      {activeTab === "general" && (
+      {loadingOrgs ? (
+        <div className="p-10 text-center"><Spinner label="Loading organization settings..." /></div>
+      ) : activeTab === "general" && (
         <Card className="border-slate-800 bg-slate-900/60">
           <CardHeader>
-            <CardTitle className="text-slate-200 text-base">Corporate Profile</CardTitle>
+            <CardTitle className="text-slate-200 text-base">Organization Profile</CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
-                <label className="text-xs font-semibold text-slate-300 block mb-1">Company Legal Name</label>
-                <Input defaultValue="CyberGuard Enterprise Corp" className="bg-slate-950 border-slate-800 text-slate-200 text-sm" />
+                <label className="text-xs font-semibold text-slate-300 block mb-1">Organization Name</label>
+                <Input
+                  value={orgName}
+                  onChange={(e) => setOrgName(e.target.value)}
+                  placeholder="Your organization name"
+                  className="bg-slate-950 border-slate-800 text-slate-200 text-sm"
+                />
               </div>
               <div>
-                <label className="text-xs font-semibold text-slate-300 block mb-1">Primary Domain</label>
-                <Input defaultValue="cyberguard-corp.internal" className="bg-slate-950 border-slate-800 text-slate-200 text-sm" />
+                <label className="text-xs font-semibold text-slate-300 block mb-1">Organization Slug (Immutable)</label>
+                <Input
+                  readOnly
+                  value={activeOrg?.slug || "—"}
+                  className="bg-slate-950 border-slate-800 text-slate-400 text-sm font-mono"
+                />
               </div>
+            </div>
+            <div>
+              <label className="text-xs font-semibold text-slate-300 block mb-1">Description</label>
+              <Input
+                value={orgDescription}
+                onChange={(e) => setOrgDescription(e.target.value)}
+                placeholder="Organization security scope and industry"
+                className="bg-slate-950 border-slate-800 text-slate-200 text-sm"
+              />
             </div>
           </CardContent>
         </Card>
@@ -107,16 +198,16 @@ export default function OrganizationSettings() {
       {activeTab === "keys" && (
         <Card className="border-slate-800 bg-slate-900/60">
           <CardHeader>
-            <CardTitle className="text-slate-200 text-base">Collector Agent Enrollment Token</CardTitle>
+            <CardTitle className="text-slate-200 text-base">Organization Tenant Identifier</CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
             <p className="text-xs text-slate-400">
-              This key is used by Windows and Linux collectors to register new devices directly to your organization.
+              Use this Organization ID when referencing your tenant workspace in collector enrollments or analyst engagements.
             </p>
             <div className="flex items-center gap-2">
               <Input
                 readOnly
-                value={apiKey}
+                value={orgIdentifier}
                 className="bg-slate-950 border-slate-800 text-cyan-400 font-mono text-xs flex-1"
               />
               <Button onClick={handleCopy} variant="outline" className="border-slate-800 text-slate-200 text-xs">
@@ -153,11 +244,13 @@ export default function OrganizationSettings() {
           <CardContent className="space-y-4">
             <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between">
               <div>
-                <p className="text-sm font-bold text-slate-100">Enterprise Shield Tier</p>
-                <p className="text-xs text-slate-400">Unlimited War Rooms • Up to 250 Enrolled Endpoints • Priority Analyst SLA</p>
+                <p className="text-sm font-bold text-slate-100 capitalize">
+                  {activeOrg?.subscription_plan || "Starter"} Plan
+                </p>
+                <p className="text-xs text-slate-400">War Rooms • Endpoint Telemetry • Verified Analyst Collaboration</p>
               </div>
-              <span className="text-xs font-bold text-emerald-400 bg-emerald-500/10 border border-emerald-500/30 px-3 py-1 rounded-full">
-                Active
+              <span className="text-xs font-bold text-emerald-400 bg-emerald-500/10 border border-emerald-500/30 px-3 py-1 rounded-full capitalize">
+                {activeOrg?.status || "Active"}
               </span>
             </div>
           </CardContent>

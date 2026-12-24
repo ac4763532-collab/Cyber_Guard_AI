@@ -33,6 +33,7 @@ export default function HireAnalysts() {
   const navigate = useNavigate();
   const [selectedAnalyst, setSelectedAnalyst] = useState<RegisteredAnalyst | null>(null);
   const [showEngagementModal, setShowEngagementModal] = useState(false);
+  const [isEngaging, setIsEngaging] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
 
   const { data: analysts = [], isLoading, isFetching, refetch } = useQuery<RegisteredAnalyst[]>({
@@ -55,10 +56,32 @@ export default function HireAnalysts() {
     a.certifications.some((c) => c.toLowerCase().includes(searchTerm.toLowerCase()))
   );
 
-  const handleEngage = () => {
-    toast.success(`Engagement contract created for ${selectedAnalyst?.name}. Direct war room created.`);
-    setShowEngagementModal(false);
-    navigate("/organization/rooms");
+  const handleEngage = async () => {
+    if (!selectedAnalyst) return;
+    setIsEngaging(true);
+    try {
+      const { data: room } = await api.post<{ id: string }>("/rooms", {
+        name: `Analyst Engagement: ${selectedAnalyst.name}`,
+        description: `Dedicated forensic investigation room with ${selectedAnalyst.name} (${selectedAnalyst.specialization})`,
+        join_policy: "invite_only",
+      });
+
+      if (selectedAnalyst.public_user_id) {
+        await api.post(`/rooms/${room.id}/invitations`, {
+          public_user_id: selectedAnalyst.public_user_id,
+          role: "analyst",
+        });
+      }
+
+      toast.success(`War room provisioned and invitation sent to ${selectedAnalyst.name}.`);
+      setShowEngagementModal(false);
+      navigate(`/organization/rooms/${room.id}`);
+    } catch (err: any) {
+      const detail = err?.response?.data?.detail || err?.message;
+      toast.error(typeof detail === "string" ? detail : "Failed to create engagement war room.");
+    } finally {
+      setIsEngaging(false);
+    }
   };
 
   return (
@@ -206,8 +229,8 @@ export default function HireAnalysts() {
             <Button variant="outline" onClick={() => setShowEngagementModal(false)} className="text-xs border-slate-800 text-slate-300">
               Cancel
             </Button>
-            <Button onClick={handleEngage} className="bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs">
-              Confirm & Create War Room
+            <Button onClick={handleEngage} disabled={isEngaging} className="bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs">
+              {isEngaging ? "Provisioning..." : "Confirm & Create War Room"}
             </Button>
           </div>
         </div>
