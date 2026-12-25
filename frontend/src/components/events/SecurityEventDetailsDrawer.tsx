@@ -12,6 +12,7 @@
  */
 
 import React, { useState, useEffect } from "react";
+import { useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import {
   X,
@@ -52,6 +53,7 @@ export function SecurityEventDetailsDrawer({
   isOpen,
   onClose,
 }: SecurityEventDetailsDrawerProps) {
+  const navigate = useNavigate();
   const [viewMode, setViewMode] = useState<"simple" | "analyst">("simple");
   const [isRawExpanded, setIsRawExpanded] = useState<boolean>(false);
   const [copied, setCopied] = useState<boolean>(false);
@@ -240,6 +242,19 @@ export function SecurityEventDetailsDrawer({
                 <span className="text-xs text-slate-400 font-mono ml-auto">
                   {eventData.device_name}
                 </span>
+                {eventId && (
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      onClose();
+                      navigate(`/personal/messages?logRef=${eventId}`);
+                    }}
+                    className="bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-[11px] h-7 px-2.5"
+                  >
+                    <ExternalLink size={12} className="mr-1" />
+                    Share with Analyst
+                  </Button>
+                )}
               </div>
             )}
           </div>

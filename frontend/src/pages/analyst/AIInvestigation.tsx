@@ -135,8 +135,44 @@ export default function AIInvestigation() {
 
   const emailEventId: string =
     caseDetail?.context?.email_event_id ||
-    evidence.find((ev) => Array.isArray(ev.event_ids) && ev.event_ids.length > 0)?.event_ids?.[0] ||
+    evidence.find((ev) => Array.isArray(ev.event_ids) && ev.event_ids.length > 0 && !caseDetail?.context?.log_event_id)?.event_ids?.[0] ||
     "";
+
+  const logEventId: string = caseDetail?.context?.log_event_id || "";
+
+  useEffect(() => {
+    if (logEventId && !emailEventId) {
+      setActiveDomain("log");
+    }
+  }, [logEventId, emailEventId]);
+
+  const { data: logForensics, isLoading: loadingLogForensics } = useQuery<any>({
+    queryKey: ["analyst-workbench-log-forensics", logEventId],
+    queryFn: async () => {
+      if (!logEventId) return null;
+      const res = await api.get<any>(`/events/${logEventId}/explanation`);
+      return res.data;
+    },
+    enabled: Boolean(logEventId) && activeDomain === "log",
+  });
+
+  const handleDownloadLogFile = async () => {
+    if (!logEventId) return;
+    try {
+      const res = await api.get(`/logs/events/${logEventId}/download`, { responseType: "blob" });
+      const blob = new Blob([res.data]);
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = caseDetail?.context?.log_filename || `log_${logEventId.split("-")[0]}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(url);
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to download log file.");
+    }
+  };
 
   const {
     data: emailForensics,
@@ -620,6 +656,62 @@ export default function AIInvestigation() {
                       </div>
                     </div>
                   </>
+                )}
+              </CardContent>
+            </Card>
+          )}
+
+          {/* Detailed Technical Log Investigation Workbench */}
+          {activeDomain === "log" && logEventId && (
+            <Card className="lg:col-span-3 bg-slate-900 border-slate-800">
+              <CardHeader className="border-b border-slate-800/80 pb-4">
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                  <div>
+                    <span className="text-[10px] font-mono uppercase tracking-wider text-emerald-400">
+                      Technical Log Forensics • Event {logEventId.slice(0, 8)}
+                    </span>
+                    <CardTitle className="text-lg text-slate-100 mt-1 flex items-center gap-2">
+                      <Terminal size={18} className="text-emerald-400" />
+                      {logForensics?.title || caseDetail?.context?.log_filename || "Log Investigation"}
+                    </CardTitle>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={handleDownloadLogFile}
+                    className="border-slate-700 text-slate-200 hover:bg-slate-800 text-xs"
+                  >
+                    <Download size={13} className="mr-1.5" />
+                    Download Log File ({caseDetail?.context?.log_filename || "artifact"})
+                  </Button>
+                </div>
+              </CardHeader>
+              <CardContent className="p-5 space-y-4 text-xs">
+                {loadingLogForensics || !logForensics ? (
+                  <div className="py-8 text-center">
+                    <Spinner label="Loading technical log telemetry..." />
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                    <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-2">
+                      <h4 className="font-bold text-slate-200">Forensic Summary &amp; MITRE ATT&amp;CK</h4>
+                      <p className="text-slate-400">{logForensics.short_description || logForensics.simple_view?.what_happened}</p>
+                      <dl className="grid grid-cols-3 gap-y-1 text-[11px] font-mono pt-2">
+                        <dt className="text-slate-500">Severity:</dt>
+                        <dd className="col-span-2 text-rose-400 uppercase font-bold">{logForensics.severity}</dd>
+                        <dt className="text-slate-500">Host:</dt>
+                        <dd className="col-span-2 text-slate-200">{logForensics.device_name}</dd>
+                        <dt className="text-slate-500">SHA-256:</dt>
+                        <dd className="col-span-2 text-slate-400 break-all">{caseDetail?.context?.sha256 || "N/A"}</dd>
+                      </dl>
+                    </div>
+                    <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-2">
+                      <h4 className="font-bold text-slate-200">Raw Log Payload</h4>
+                      <pre className="p-3 rounded-lg bg-slate-900 border border-slate-800 font-mono text-[11px] text-slate-300 max-h-56 overflow-auto whitespace-pre-wrap break-all">
+                        {JSON.stringify(logForensics.analyst_view?.raw_payload || {}, null, 2)}
+                      </pre>
+                    </div>
+                  </div>
                 )}
               </CardContent>
             </Card>

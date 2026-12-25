@@ -55,3 +55,36 @@ def test_upload_zipped_csv_logs_endpoint(client, db_session):
     events = summary_resp.json()
     assert len(events) >= 1
     assert events[0]["severity"] in ("high", "critical")
+
+    # Verify log file download and save-to-case work for shared analyst
+    ev_id = events[0]["id"]
+    dl_resp = client.get(
+        f"/api/v1/logs/events/{ev_id}/download",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert dl_resp.status_code == 200
+    assert len(dl_resp.content) > 0
+
+    analyst = user_service.create_user(
+        db_session,
+        email="log_analyst@corp.com",
+        password="ValidPassword123!",
+        full_name="Log Analyst",
+        role="analyst",
+        status=UserStatus.ACTIVE,
+    )
+    db_session.commit()
+    from app.models.direct_message import DirectMessage
+    db_session.add(DirectMessage(sender_id=user.id, recipient_id=analyst.id, body=f"[LOG_FILE:{ev_id}|botsv1.zip]"))
+    db_session.commit()
+
+    analyst_token = create_access_token(
+        subject=str(analyst.id),
+        extra_claims={"role": "analyst", "public_user_id": analyst.public_user_id},
+    )
+    case_resp = client.post(
+        f"/api/v1/logs/events/{ev_id}/save-to-case",
+        headers={"Authorization": f"Bearer {analyst_token}"},
+    )
+    assert case_resp.status_code == 201, f"Unexpected {case_resp.status_code}: {case_resp.text}"
+    assert case_resp.json()["case_number"].startswith("CG-")

@@ -6,6 +6,7 @@
  */
 
 import { useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { 
   Terminal, 
@@ -84,6 +85,7 @@ interface LogSummaryData {
 }
 
 export default function LogMonitoring() {
+  const navigate = useNavigate();
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedEventId, setSelectedEventId] = useState<string | null>(null);
   const [reDetectingLogId, setReDetectingLogId] = useState<string | null>(null);
@@ -508,6 +510,14 @@ export default function LogMonitoring() {
                       <RefreshCw size={12} className={`mr-1.5 ${reDetectingLogId === log.id ? "animate-spin text-cyan-400" : ""}`} />
                       {reDetectingLogId === log.id ? "Analyzing..." : "Re-detect"}
                     </Button>
+
+                    <button
+                      type="button"
+                      onClick={() => navigate(`/personal/messages?logRef=${log.id}`)}
+                      className="px-2.5 py-1.5 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 text-xs font-semibold inline-flex items-center gap-1 transition-colors"
+                    >
+                      Share with Analyst
+                    </button>
 
                     <button
                       type="button"

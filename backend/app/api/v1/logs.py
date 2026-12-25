@@ -7,6 +7,7 @@ Linux syslog/journald, SSH authentication logs, and database audit logs.
 
 from __future__ import annotations
 
+import base64
 import csv
 import gzip
 import hashlib
@@ -506,9 +507,13 @@ async def upload_logs(
     content = ""
     filename = ""
     entries: list[dict[str, Any]] = []
+    raw_bytes_for_storage: Optional[bytes] = None
+    orig_filename = ""
     if file is not None:
         raw_bytes = await file.read()
+        raw_bytes_for_storage = raw_bytes
         filename = file.filename or ""
+        orig_filename = filename
         if raw_bytes.startswith(b"ElfFile") or filename.lower().endswith(".evtx"):
             entries = _parse_evtx_bytes(raw_bytes)
         else:
@@ -518,11 +523,16 @@ async def upload_logs(
                 import zipfile
                 if raw_bytes.startswith(b"PK\x03\x04"):
                     with zipfile.ZipFile(io.BytesIO(raw_bytes)) as zf:
-                        entries = _parse_evtx_bytes(zf.read(filename))
+                        evtx_bytes = zf.read(filename)
+                        raw_bytes_for_storage = evtx_bytes
+                        orig_filename = filename
+                        entries = _parse_evtx_bytes(evtx_bytes)
             else:
                 entries = _parse_log_entries(content, filename)
     elif raw_logs:
         content = raw_logs.replace("\x00", "")
+        raw_bytes_for_storage = content.encode("utf-8")
+        orig_filename = "pasted_logs.log"
         entries = _parse_log_entries(content, filename)
 
     if not entries:
@@ -586,6 +596,22 @@ async def upload_logs(
     db.add_all(events)
     db.flush()
 
+    if events:
+        root_id = str(events[0].id)
+        stored_name = orig_filename or filename or "pasted_logs.log"
+        b64_payload = (
+            base64.b64encode(raw_bytes_for_storage).decode("ascii")
+            if raw_bytes_for_storage and len(raw_bytes_for_storage) <= 4_000_000
+            else None
+        )
+        for idx_ev, ev_obj in enumerate(events):
+            norm_p = dict(ev_obj.normalized_payload or {})
+            norm_p["batch_root_id"] = root_id
+            norm_p["uploaded_filename"] = stored_name
+            if idx_ev == 0 and b64_payload:
+                norm_p["uploaded_file_b64"] = b64_payload
+            ev_obj.normalized_payload = norm_p
+
     sev_rank = {
         EventSeverity.INFO: 0,
         EventSeverity.LOW: 1,
@@ -611,4 +637,179 @@ async def upload_logs(
         "ingested": ingested,
         "flagged": flagged,
         "message": f"Analyzed {ingested} log entries ({flagged} flagged).",
+    }
+
+
+def _authorize_and_build_log_file(
+    event_id: uuid.UUID,
+    db: Session,
+    current_user: User,
+) -> tuple[SecurityEvent, bytes, str, str]:
+    from app.models.direct_message import DirectMessage
+    from app.models.workspace import Workspace
+
+    ev = db.execute(select(SecurityEvent).where(SecurityEvent.id == event_id)).scalar_one_or_none()
+    if ev is None:
+        raise HTTPException(status_code=404, detail="Log event not found.")
+
+    workspace = db.execute(select(Workspace).where(Workspace.id == ev.workspace_id)).scalar_one_or_none()
+    is_owner = workspace is not None and workspace.owner_id == current_user.id
+    is_admin = str(current_user.role).lower() == "admin"
+
+    is_shared_via_dm = False
+    if not (is_owner or is_admin):
+        shared_msg = db.execute(
+            select(DirectMessage.id).where(
+                or_(
+                    DirectMessage.recipient_id == current_user.id,
+                    DirectMessage.sender_id == current_user.id,
+                ),
+                DirectMessage.body.contains(str(event_id)),
+            ).limit(1)
+        ).scalar_one_or_none()
+        is_shared_via_dm = shared_msg is not None
+
+    if not (is_owner or is_admin or is_shared_via_dm):
+        raise HTTPException(status_code=403, detail="Not authorized to access this log file.")
+
+    norm = ev.normalized_payload or {}
+    file_b64 = norm.get("uploaded_file_b64")
+    filename = norm.get("uploaded_filename") or norm.get("filename") or ""
+
+    if not file_b64 and norm.get("batch_root_id"):
+        try:
+            root_uuid = uuid.UUID(str(norm["batch_root_id"]))
+            root_ev = db.execute(select(SecurityEvent).where(SecurityEvent.id == root_uuid)).scalar_one_or_none()
+            if root_ev and root_ev.normalized_payload:
+                file_b64 = root_ev.normalized_payload.get("uploaded_file_b64")
+                filename = filename or root_ev.normalized_payload.get("uploaded_filename") or ""
+        except Exception:
+            pass
+
+    if file_b64:
+        file_bytes = base64.b64decode(file_b64)
+        out_name = filename or f"log_{str(ev.id).split('-')[0]}.log"
+    else:
+        payload_export = {
+            "event_id": str(ev.id),
+            "event_time": ev.event_time.isoformat(),
+            "severity": ev.severity.value if hasattr(ev.severity, "value") else str(ev.severity),
+            "event_type": ev.event_type,
+            "hostname": ev.hostname,
+            "username": ev.username,
+            "source_ip": ev.source_ip,
+            "process_name": ev.process_name,
+            "raw_payload": ev.raw_payload,
+        }
+        file_bytes = json.dumps(payload_export, indent=2, default=str).encode("utf-8")
+        out_name = f"log_{str(ev.id).split('-')[0]}.json"
+
+    lower = out_name.lower()
+    media_type = (
+        "text/csv" if lower.endswith(".csv") else
+        "application/json" if lower.endswith(".json") else
+        "application/zip" if lower.endswith(".zip") else
+        "application/octet-stream" if lower.endswith(".evtx") else
+        "text/plain"
+    )
+    return ev, file_bytes, out_name, media_type
+
+
+@router.get("/events/{event_id}/download", summary="Download an analyzed log file (.evtx, .csv, .json, .log)")
+def download_log_file(
+    event_id: uuid.UUID,
+    db: DBDep,
+    current_user: CurrentActiveUser,
+):
+    from fastapi import Response
+    _, file_bytes, filename, media_type = _authorize_and_build_log_file(event_id, db, current_user)
+    return Response(
+        content=file_bytes,
+        media_type=media_type,
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.post("/events/{event_id}/save-to-case", status_code=status.HTTP_201_CREATED, summary="Save shared log file to Analyst My Cases")
+def save_log_to_case(
+    event_id: uuid.UUID,
+    db: DBDep,
+    current_user: CurrentActiveUser,
+) -> dict[str, Any]:
+    from app.models.analyst import AnalystProfile
+    from app.models.enums import CasePriority, EvidenceType, FindingCategory
+    from app.models.evidence import SecurityEvidence
+    from app.schemas.case import CaseCreate
+    from app.services import case_service
+
+    ev, file_bytes, filename, media_type = _authorize_and_build_log_file(event_id, db, current_user)
+    analyst_ws = _get_user_workspace(db, current_user)
+    sha256_hex = hashlib.sha256(file_bytes).hexdigest()
+
+    analyst_profile = db.execute(
+        select(AnalystProfile).where(AnalystProfile.user_id == current_user.id)
+    ).scalar_one_or_none()
+
+    sev = ev.severity if ev.severity != EventSeverity.INFO else EventSeverity.MEDIUM
+    case_priority = CasePriority.HIGH if ev.severity in (EventSeverity.HIGH, EventSeverity.CRITICAL) else CasePriority.MEDIUM
+    case_dto = CaseCreate(
+        title=f"Log Investigation: {filename[:50]} ({ev.hostname or 'host'})",
+        description=(
+            f"Log File: {filename}\n"
+            f"Host: {ev.hostname or 'unknown'}\n"
+            f"Event Type: {ev.event_type}\n"
+            f"Severity: {ev.severity.value if hasattr(ev.severity, 'value') else str(ev.severity)}\n"
+            f"SHA-256: {sha256_hex}"
+        ),
+        priority=case_priority,
+        severity=sev,
+        category=FindingCategory.PRIVILEGE_ESCALATION if "privilege" in ev.event_type else FindingCategory.OTHER,
+        assigned_to_id=current_user.id if analyst_profile is not None else None,
+        tags=["log-evidence", filename.split(".")[-1].lower() if "." in filename else "log"],
+        context={
+            "log_event_id": str(ev.id),
+            "log_filename": filename,
+            "hostname": ev.hostname,
+            "sha256": sha256_hex,
+        },
+    )
+
+    sec_case = case_service.create_case(
+        db,
+        dto=case_dto,
+        actor=current_user,
+        workspace_id=analyst_ws.id,
+    )
+
+    evidence = SecurityEvidence.build(
+        workspace_id=sec_case.workspace_id,
+        case_id=sec_case.id,
+        original_filename=filename,
+        stored_filename=filename,
+        content_hash=sha256_hex,
+        file_size_bytes=len(file_bytes),
+        evidence_type=EvidenceType.FILE,
+        uploaded_by_id=current_user.id,
+        description=f"Shared log evidence {filename} from host {ev.hostname or 'unknown'}",
+        mime_type=media_type,
+        event_ids=[str(ev.id)],
+        tags=["log-evidence"],
+        metadata={"hostname": ev.hostname, "event_type": ev.event_type, "filename": filename},
+    )
+    try:
+        storage_path = evidence.get_storage_path()
+        storage_path.parent.mkdir(parents=True, exist_ok=True)
+        storage_path.write_bytes(file_bytes)
+    except OSError as disk_err:
+        logger.warning("Could not write log file to disk (%s); persisting DB record only.", disk_err)
+
+    db.add(evidence)
+    db.commit()
+
+    return {
+        "case_id": str(sec_case.id),
+        "case_number": sec_case.case_number,
+        "evidence_id": str(evidence.id),
+        "filename": filename,
+        "hostname": ev.hostname or "unknown",
     }
