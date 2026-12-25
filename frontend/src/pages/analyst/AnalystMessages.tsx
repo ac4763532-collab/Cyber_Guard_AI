@@ -120,9 +120,10 @@ export default function AnalystMessages() {
   };
 
   const renderMessageContent = (body: string, outgoing: boolean) => {
-    const match = body.match(/\[EML_FILE:([0-9a-fA-F-]+)\|([^\]]*)\]/);
-    const emlId = match?.[1];
-    const emlSubject = match?.[2];
+    const tagMatch = body.match(/\[EML_FILE:([0-9a-fA-F-]+)\|([^\]]*)\]/);
+    const legacyMatch = body.match(/evidence item ([0-9a-fA-F]{8}-[0-9a-fA-F-]{27})/i);
+    const emlId = tagMatch?.[1] || legacyMatch?.[1];
+    const emlSubject = tagMatch?.[2];
     const cleanText = body.replace(/\[EML_FILE:[^\]]+\]/g, "").trim();
     return (
       <div className="space-y-2">
