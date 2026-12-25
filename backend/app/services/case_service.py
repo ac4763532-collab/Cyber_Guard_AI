@@ -377,6 +377,7 @@ def create_case(
     dto: CaseCreate,
     actor: User | None = None,
     incident: SecurityIncident | None = None,
+    workspace_id: uuid.UUID | None = None,
 ) -> SecurityCase:
     """
     Create a new case.
@@ -433,7 +434,9 @@ def create_case(
             )
 
     # ── 2. Determine workspace from context
-    if incident_obj is not None:
+    if workspace_id is not None:
+        pass
+    elif incident_obj is not None:
         workspace_id = incident_obj.workspace_id
     elif dto.linked_engagement_id is not None:
         raise ValidationError(

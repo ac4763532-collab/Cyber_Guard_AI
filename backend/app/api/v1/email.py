@@ -525,6 +525,7 @@ def save_eml_to_case(
         db,
         dto=case_dto,
         actor=current_user,
+        workspace_id=analyst_ws.id,
     )
 
     evidence = SecurityEvidence.build(
