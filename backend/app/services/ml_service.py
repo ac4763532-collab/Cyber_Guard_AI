@@ -289,14 +289,20 @@ class MLSecurityEngine:
         body_text: str,
         sender: str = "",
         urls: Optional[List[str]] = None,
+        headers: Optional[Dict[str, str]] = None,
+        attachments: Optional[List[Dict[str, Any]]] = None,
     ) -> Dict[str, Any]:
-        """Classifies an incoming email as phishing, suspicious, or clean using NLP."""
+        """Classifies an incoming email with continuous 0.0-100.0 real-time scoring."""
         self.inference_count += 1
         urls = urls or []
+        headers = headers or {}
+        attachments = attachments or []
         combined_text = f"{subject} {body_text} {' '.join(urls)}"
 
-        # Rule-informed feature extraction
-        heuristic_score = 0
+        # Signal-based feature extraction (no hardcoded flat outputs)
+        keyword_risk = 0.0
+        url_risk = 0.0
+        header_risk = 0.0
         indicators = []
 
         suspicious_keywords = [
@@ -316,56 +322,93 @@ class MLSecurityEngine:
         text_lower = combined_text.lower()
         matched_kw = [kw for kw in suspicious_keywords if kw in text_lower]
         if matched_kw:
-            heuristic_score += len(matched_kw) * 12
-            indicators.append(f"Urgent keyword triggers: {', '.join(matched_kw[:4])}")
+            keyword_risk = min(len(matched_kw) * 7.5, 30.0)
+            indicators.append(f"Phishing language signals: {', '.join(matched_kw[:5])}")
 
-        # URL IP check
+        # Header authentication checks (SPF / DKIM / DMARC / Reply-To mismatch)
+        auth_raw = (headers.get("Authentication-Results") or "").lower()
+        if "spf=fail" in auth_raw or "spf=softfail" in auth_raw:
+            header_risk += 12.0
+            indicators.append("SPF authentication failed")
+        if "dkim=fail" in auth_raw:
+            header_risk += 12.0
+            indicators.append("DKIM signature verification failed")
+        if "dmarc=fail" in auth_raw:
+            header_risk += 12.0
+            indicators.append("DMARC policy check failed")
+
+        sender_domain = sender.split("@")[-1].strip("> ").lower() if "@" in sender else ""
+        reply_to = (headers.get("Reply-To") or "").lower()
+        if reply_to and "@" in reply_to and sender_domain:
+            reply_domain = reply_to.split("@")[-1].strip("> ")
+            if reply_domain and reply_domain != sender_domain:
+                header_risk += 10.0
+                indicators.append(f"Reply-To domain mismatch ({reply_domain} vs {sender_domain})")
+        header_risk = min(header_risk, 32.0)
+
+        # URL & domain inspection
         for u in urls:
-            if re.search(r'https?://\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}', u):
-                heuristic_score += 35
+            u_lower = u.lower()
+            if re.search(r'https?://\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}', u_lower):
+                url_risk += 24.0
                 indicators.append(f"Raw IP URL detected: {u}")
-                break
+            elif any(tok in u_lower for tok in ("verify", "login", "auth", "update", "restore", "apply", "fee", "claim", "payroll")):
+                url_risk += 8.5
+                indicators.append(f"Suspicious action URL: {u}")
+            if sender_domain and sender_domain not in u_lower:
+                url_risk += 4.0
+        url_risk = min(url_risk, 28.0)
+
+        # Attachment risk
+        for att in attachments:
+            fn = (att.get("filename") or "").lower()
+            if fn.endswith((".exe", ".scr", ".js", ".vbs", ".bat", ".ps1", ".hta", ".iso")):
+                url_risk = min(url_risk + 20.0, 35.0)
+                indicators.append(f"High-risk attachment: {att.get('filename')}")
 
         # ML Model probability
-        ml_phishing_prob = 0.1
+        ml_phishing_prob = 0.0
         if self.phishing_pipeline:
             try:
                 probs = self.phishing_pipeline.predict_proba([combined_text])[0]
-                # classes_: [0, 1]
                 ml_phishing_prob = float(probs[1]) if len(probs) > 1 else 0.5
             except Exception as e:
-                logger.warning("ML phishing prediction failed; falling back to heuristic: %s", e)
-                ml_phishing_prob = min(heuristic_score / 100.0, 0.95)
+                logger.warning("ML phishing prediction failed; falling back to signal score: %s", e)
+                ml_phishing_prob = min((keyword_risk + header_risk + url_risk) / 100.0, 0.99)
         else:
-            ml_phishing_prob = min(heuristic_score / 100.0, 0.95)
+            ml_phishing_prob = min((keyword_risk + header_risk + url_risk) / 100.0, 0.99)
 
-        # Calibrate overall risk score (0-100) combining ML probability & heuristic weight
-        raw_score = max(
-            ml_phishing_prob * 85.0,
-            (ml_phishing_prob * 65.0) + min(heuristic_score, 35.0),
-        )
-        final_risk_score = int(min(max(raw_score, 0), 100))
+        # Continuous real-time score 0.0 - 100.0 (no hardcoded floors or jumps)
+        signal_total = keyword_risk + header_risk + url_risk
+        blended_score = (ml_phishing_prob * 62.0) + min(signal_total, 38.0)
+        if ml_phishing_prob >= 0.85:
+            blended_score = max(blended_score, ml_phishing_prob * 86.0)
+        final_risk_score = round(min(max(blended_score, 0.0), 100.0), 1)
 
-        if final_risk_score >= 75:
+        if final_risk_score >= 70.0:
             verdict = "phishing"
-        elif final_risk_score >= 40:
+        elif final_risk_score >= 35.0:
             verdict = "suspicious"
         else:
             verdict = "clean"
 
-        confidence = round(
-            float(ml_phishing_prob if verdict in ("phishing", "suspicious") else (1.0 - ml_phishing_prob)),
-            3,
-        )
-        confidence = max(confidence, 0.65)
+        # Honest model confidence (certainty of the classifier's predicted class, no 0.65 floor)
+        raw_certainty = ml_phishing_prob if ml_phishing_prob >= 0.5 else (1.0 - ml_phishing_prob)
+        confidence = round(float(min(max(raw_certainty, 0.0), 1.0)), 3)
 
         return {
             "verdict": verdict,
             "risk_score": final_risk_score,
             "phishing_probability": round(float(ml_phishing_prob), 4),
             "confidence": confidence,
-            "model_version": "scikit-learn-tfidf-nb-v1.0",
+            "model_version": "scikit-learn-tfidf-nb-v1.1",
             "indicators": indicators,
+            "score_breakdown": {
+                "ml_contribution": round(ml_phishing_prob * 62.0, 1),
+                "keyword_risk": round(keyword_risk, 1),
+                "header_risk": round(header_risk, 1),
+                "url_risk": round(url_risk, 1),
+            },
         }
 
     def detect_log_anomaly(

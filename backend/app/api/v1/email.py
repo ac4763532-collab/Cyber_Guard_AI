@@ -60,7 +60,7 @@ class EmailListItem(BaseModel):
     snippet: Optional[str] = None
     received_at: str
     verdict: str  # phishing | suspicious | clean
-    score: int  # 0 to 100
+    score: float  # 0.0 to 100.0
     status: str  # flagged | verified | analyzing
     source: str = "eml_upload"
     has_attachments: bool = False
@@ -73,7 +73,7 @@ class EmailAnalysisDetail(BaseModel):
     subject: str
     received_at: str
     verdict: str
-    score: int
+    score: float
     confidence: float
     status: str
     auth_results: dict[str, Any]
@@ -82,6 +82,7 @@ class EmailAnalysisDetail(BaseModel):
     attachments: List[dict[str, Any]]
     triggered_rules: List[dict[str, Any]]
     body_excerpt: str
+    ml_evaluation: Optional[dict[str, Any]] = None
 
 
 class GmailStatusResponse(BaseModel):
@@ -132,10 +133,10 @@ def _parse_eml_bytes(file_bytes: bytes) -> dict[str, Any]:
             payload = part.get_payload(decode=True) or b""
             body_html += payload.decode("utf-8", errors="replace")
 
-    # Extract all URLs
+    # Extract all URLs cleanly without trailing punctuation
     combined_body = body_text + " " + body_html
     url_pattern = re.compile(r'https?://[^\s<>"]+|www\.[^\s<>"]+')
-    extracted_urls = list(set(url_pattern.findall(combined_body)))
+    extracted_urls = list(dict.fromkeys(u.rstrip(".,;:!?)") for u in url_pattern.findall(combined_body)))
 
     return {
         "headers": headers,
@@ -208,18 +209,20 @@ async def upload_eml(
     ctx = AgentContext(db=db, event=event, source=None, workspace_id=workspace.id)
     agent_result = agent.process(ctx)
 
-    # Execute Machine Learning Phishing Classifier (TF-IDF + MultinomialNB)
+    # Execute Machine Learning Phishing Classifier (TF-IDF + MultinomialNB + real-time signals)
     ml_eval = ml_engine.predict_email_phishing(
         subject=subject_header,
         body_text=parsed.get("body_text", "") or "",
         sender=from_addr,
         urls=parsed.get("urls", []) or [],
+        headers=headers,
+        attachments=parsed.get("attachments", []) or [],
     )
 
-    score = ml_eval.get("risk_score", 0)
-    ml_verdict = ml_eval.get("verdict", "benign")
+    score = round(float(ml_eval.get("risk_score", 0.0)), 1)
+    ml_verdict = ml_eval.get("verdict", "clean")
 
-    if agent_result.findings or ml_verdict == "phishing" or score >= 60:
+    if agent_result.findings or ml_verdict in ("phishing", "suspicious") or score >= 35.0:
         for f in agent_result.findings:
             f.workspace_id = workspace.id
             f.primary_event_id = event.id
@@ -237,9 +240,8 @@ async def upload_eml(
             key=lambda s: sev_rank.get(s, 0),
             default=EventSeverity.LOW,
         )
-        if score >= 75 or max_sev in [EventSeverity.HIGH, EventSeverity.CRITICAL]:
+        if score >= 70.0 or max_sev in [EventSeverity.HIGH, EventSeverity.CRITICAL]:
             verdict = "phishing"
-            score = max(score, 88)
             status_label = "flagged"
             event.severity = EventSeverity.HIGH if max_sev != EventSeverity.CRITICAL else max_sev
 
@@ -247,7 +249,7 @@ async def upload_eml(
             alert = SecurityAlert(
                 workspace_id=workspace.id,
                 title=f"Phishing Email Detected: {subject_header[:60]}",
-                description=f"Automated email defense flagged email from {from_addr}. ML confidence: {ml_eval.get('confidence', 0):.1%}. Triggered rules: {', '.join(f.rule_id for f in agent_result.findings) or 'ML-NLP-Classifier'}",
+                description=f"Automated email defense flagged email from {from_addr}. Risk score: {score:.1f}%. Triggered rules: {', '.join(f.rule_id for f in agent_result.findings) or 'ML-NLP-Classifier'}",
                 severity=event.severity,
                 status=AlertStatus.NEW,
                 alert_type="security",
@@ -257,12 +259,10 @@ async def upload_eml(
             db.add(alert)
         else:
             verdict = "suspicious"
-            score = max(score, 55)
-            status_label = "analyzing"
+            status_label = "flagged"
             event.severity = EventSeverity.MEDIUM
     else:
         verdict = "clean"
-        score = min(score, 12)
         status_label = "verified"
 
     # Store ML prediction into normalized payload for persistence
@@ -319,15 +319,17 @@ def redetect_email_message(
         body_text=body_text,
         sender=from_addr,
         urls=urls,
+        headers=headers,
+        attachments=raw.get("attachments") or [],
     )
-    score = ml_eval.get("risk_score", 0)
-    ml_verdict = ml_eval.get("verdict", "benign")
+    score = round(float(ml_eval.get("risk_score", 0.0)), 1)
+    ml_verdict = ml_eval.get("verdict", "clean")
 
     existing_findings = db.execute(
         select(func.count(AgentFinding.id)).where(AgentFinding.primary_event_id == ev.id)
     ).scalar() or 0
 
-    if agent_result.findings or ml_verdict == "phishing" or score >= 60:
+    if agent_result.findings or ml_verdict in ("phishing", "suspicious") or score >= 35.0:
         if existing_findings == 0:
             for f in agent_result.findings:
                 f.workspace_id = workspace.id
@@ -346,9 +348,8 @@ def redetect_email_message(
             key=lambda s: sev_rank.get(s, 0),
             default=EventSeverity.LOW,
         )
-        if score >= 75 or max_sev in [EventSeverity.HIGH, EventSeverity.CRITICAL]:
+        if score >= 70.0 or max_sev in [EventSeverity.HIGH, EventSeverity.CRITICAL]:
             verdict = "phishing"
-            score = max(score, 85)
             ev.severity = EventSeverity.HIGH if max_sev != EventSeverity.CRITICAL else max_sev
             alert_fp = hashlib.sha256(f"alert-{ev.id}".encode("utf-8")).hexdigest()
             existing_alert = db.execute(
@@ -359,7 +360,7 @@ def redetect_email_message(
                     SecurityAlert(
                         workspace_id=workspace.id,
                         title=f"Phishing Email Detected: {subject_header[:60]}",
-                        description=f"Automated email defense flagged email from {from_addr}. ML confidence: {ml_eval.get('confidence', 0):.1%}.",
+                        description=f"Automated email defense flagged email from {from_addr}. Risk score: {score:.1f}%.",
                         severity=ev.severity,
                         status=AlertStatus.NEW,
                         alert_type="security",
@@ -369,14 +370,9 @@ def redetect_email_message(
                 )
         else:
             verdict = "suspicious"
-            score = max(score, 55)
             ev.severity = EventSeverity.MEDIUM
-    elif ml_verdict == "suspicious" or score >= 40:
-        verdict = "suspicious"
-        ev.severity = EventSeverity.MEDIUM
     else:
         verdict = "clean"
-        score = min(score, 15)
         ev.severity = EventSeverity.INFO
 
     norm["ml_evaluation"] = ml_eval
@@ -422,20 +418,23 @@ def list_email_messages(
         raw = ev.raw_payload or {}
         ml_eval = norm.get("ml_evaluation") or {}
 
-        verdict = "clean"
-        score = 5
-        status_str = "verified"
+        if not ml_eval:
+            ml_eval = ml_engine.predict_email_phishing(
+                subject=norm.get("subject", "(No Subject)"),
+                body_text=raw.get("body_text", "") or raw.get("body", "") or norm.get("snippet", "") or "",
+                sender=ev.email_address or ev.username or "unknown",
+                urls=raw.get("urls") or norm.get("urls") or [],
+                headers=raw.get("headers") or norm.get("headers") or {},
+                attachments=raw.get("attachments") or [],
+            )
 
-        if ev.severity in [EventSeverity.HIGH, EventSeverity.CRITICAL] or ml_eval.get("verdict") == "phishing":
+        score = round(float(ml_eval.get("risk_score", 0.0)), 1)
+        verdict = str(ml_eval.get("verdict") or "clean")
+        if ev.severity in [EventSeverity.HIGH, EventSeverity.CRITICAL]:
             verdict = "phishing"
-            score = max(int(ml_eval.get("risk_score", 94)), 75)
-            status_str = "flagged"
-        elif ev.severity == EventSeverity.MEDIUM or findings_count > 0 or ml_eval.get("verdict") == "suspicious":
+        elif (ev.severity == EventSeverity.MEDIUM or findings_count > 0) and verdict == "clean":
             verdict = "suspicious"
-            score = max(int(ml_eval.get("risk_score", 68)), 40)
-            status_str = "flagged"
-        elif isinstance(ml_eval.get("risk_score"), (int, float)):
-            score = int(ml_eval["risk_score"])
+        status_str = "flagged" if verdict in ("phishing", "suspicious") else "verified"
         subject = norm.get("subject", "(No Subject)")
         sender = ev.email_address or ev.username or "unknown"
         headers_dict = raw.get("headers", {}) or norm.get("headers", {})
@@ -486,23 +485,37 @@ def get_email_analysis(
     raw = ev.raw_payload or {}
     norm = ev.normalized_payload or {}
     ml_eval = norm.get("ml_evaluation") or {}
-    headers = raw.get("headers", {})
-    urls = raw.get("urls", [])
+    headers = raw.get("headers", {}) or norm.get("headers", {})
+    urls = [str(u).rstrip(".,;:!?)") for u in (raw.get("urls", []) or norm.get("urls", []))]
     attachments = raw.get("attachments", [])
-    body_text = raw.get("body_text", "")
+    body_text = raw.get("body_text", "") or raw.get("body", "") or norm.get("snippet", "") or ""
+    subject_header = norm.get("subject") or headers.get("Subject", "(No Subject)")
+    from_addr = ev.email_address or headers.get("From", "unknown")
 
-    verdict = "clean"
-    score = 4
-    if ev.severity in [EventSeverity.HIGH, EventSeverity.CRITICAL] or ml_eval.get("verdict") == "phishing":
+    if not ml_eval or "score_breakdown" not in ml_eval:
+        ml_eval = ml_engine.predict_email_phishing(
+            subject=subject_header,
+            body_text=body_text,
+            sender=from_addr,
+            urls=urls,
+            headers=headers,
+            attachments=attachments,
+        )
+
+    score = round(float(ml_eval.get("risk_score", 0.0)), 1)
+    verdict = str(ml_eval.get("verdict") or "clean")
+    if ev.severity in [EventSeverity.HIGH, EventSeverity.CRITICAL]:
         verdict = "phishing"
-        score = max(int(ml_eval.get("risk_score", 94)), 75)
-    elif ev.severity == EventSeverity.MEDIUM or findings or ml_eval.get("verdict") == "suspicious":
+    elif (ev.severity == EventSeverity.MEDIUM or findings) and verdict == "clean":
         verdict = "suspicious"
-        score = max(int(ml_eval.get("risk_score", 68)), 40)
-    elif isinstance(ml_eval.get("risk_score"), (int, float)):
-        score = int(ml_eval["risk_score"])
 
-    confidence_val = float(ml_eval.get("confidence", 0.95 if findings else (0.75 if verdict != "clean" else 0.85)))
+    confidence_val = round(float(ml_eval.get("confidence", 0.0)), 3)
+
+    auth_header_raw = str(headers.get("Authentication-Results", "None"))
+    auth_lower = auth_header_raw.lower()
+    def _extract_auth_status(proto: str) -> str:
+        m = re.search(rf"{proto}=([a-z0-9_-]+)", auth_lower)
+        return m.group(1).upper() if m else "NONE"
 
     triggered = [
         {
@@ -514,32 +527,38 @@ def get_email_analysis(
         }
         for f in findings
     ]
-    if not triggered and ml_eval.get("indicators"):
+    if ml_eval.get("indicators"):
         for idx, ind in enumerate(ml_eval["indicators"], 1):
             triggered.append({
                 "rule_id": f"ML-IND-{idx}",
-                "title": "ML Phishing / Heuristic Indicator",
+                "title": "Real-Time Threat Signal",
                 "description": str(ind),
-                "severity": "high" if verdict == "phishing" else "medium",
+                "severity": "high" if verdict == "phishing" else ("medium" if verdict == "suspicious" else "low"),
                 "confidence": confidence_val,
             })
 
     return EmailAnalysisDetail(
         id=str(ev.id),
-        sender=ev.email_address or headers.get("From", "unknown"),
+        sender=from_addr,
         recipient=headers.get("To"),
-        subject=headers.get("Subject", "(No Subject)"),
+        subject=subject_header,
         received_at=ev.received_at.isoformat(),
         verdict=verdict,
         score=score,
         confidence=confidence_val,
         status="flagged" if verdict in ("phishing", "suspicious") else "verified",
-        auth_results={"raw": headers.get("Authentication-Results", "None")},
+        auth_results={
+            "raw": auth_header_raw,
+            "spf": _extract_auth_status("spf"),
+            "dkim": _extract_auth_status("dkim"),
+            "dmarc": _extract_auth_status("dmarc"),
+        },
         headers=headers,
         urls_found=urls,
         attachments=attachments,
         triggered_rules=triggered,
-        body_excerpt=body_text[:500] if body_text else "(No text body found)",
+        body_excerpt=body_text[:2000] if body_text else "(No text body found)",
+        ml_evaluation=ml_eval,
     )
 
 
