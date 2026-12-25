@@ -331,7 +331,7 @@ def _parse_log_entries(text: str, filename: str = "") -> list[dict[str, Any]]:
             if isinstance(parsed, dict):
                 return [parsed]
             if isinstance(parsed, list):
-                return [item for item in parsed if isinstance(item, dict)]
+                return [item for item in parsed if isinstance(item, dict)][:150]
         except Exception:
             pass
 
@@ -339,7 +339,12 @@ def _parse_log_entries(text: str, filename: str = "") -> list[dict[str, Any]]:
     if lower_name.endswith(".csv"):
         try:
             reader = csv.DictReader(io.StringIO(stripped))
-            rows = [dict(row) for row in reader if any(row.values())]
+            rows: list[dict[str, Any]] = []
+            for row in reader:
+                if any(row.values()):
+                    rows.append(dict(row))
+                    if len(rows) >= 150:
+                        break
             if rows:
                 return rows
         except Exception:
@@ -356,11 +361,15 @@ def _parse_log_entries(text: str, filename: str = "") -> list[dict[str, Any]]:
                 obj = json.loads(line)
                 if isinstance(obj, dict):
                     entries.append(obj)
+                    if len(entries) >= 150:
+                        break
                     continue
             except Exception:
                 pass
         entries.append({"message": line})
-    return entries[:200]
+        if len(entries) >= 150:
+            break
+    return entries
 
 
 @router.post("/upload", status_code=status.HTTP_201_CREATED, summary="Manually upload log file or raw log lines for analysis")
@@ -392,10 +401,10 @@ async def upload_logs(
 
     agent = LogAnalysisAgent(config={})
     now = datetime.now(timezone.utc)
-    ingested = 0
+    events: list[SecurityEvent] = []
     flagged = 0
 
-    for idx, entry in enumerate(entries):
+    for idx, entry in enumerate(entries[:150]):
         msg = str(entry.get("message") or entry.get("raw") or entry.get("log") or json.dumps(entry))
         msg_lower = msg.lower()
 
@@ -414,7 +423,7 @@ async def upload_logs(
         fp_raw = f"manual-log|{workspace.id}|{now.isoformat()}|{idx}|{msg[:120]}"
         fp = hashlib.sha256(fp_raw.encode("utf-8")).hexdigest()
 
-        event = SecurityEvent(
+        events.append(SecurityEvent(
             workspace_id=workspace.id,
             source_id=None,
             event_time=now,
@@ -430,10 +439,12 @@ async def upload_logs(
             process_name=entry.get("process_name") or entry.get("process"),
             raw_payload={"message": msg, **entry},
             normalized_payload={"source": "manual_upload", "filename": filename or "pasted_logs"},
-        )
-        db.add(event)
-        db.flush()
+        ))
 
+    db.add_all(events)
+    db.flush()
+
+    for event in events:
         ctx = AgentContext(db=db, event=event, source=None, workspace_id=workspace.id)
         res = agent.process(ctx)
         if res.findings:
@@ -442,8 +453,7 @@ async def upload_logs(
                 f.workspace_id = workspace.id
                 db.add(f)
 
-        ingested += 1
-
+    ingested = len(events)
     db.commit()
     return {
         "status": "ok",

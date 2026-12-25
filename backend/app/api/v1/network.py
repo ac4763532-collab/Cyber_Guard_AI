@@ -524,7 +524,11 @@ def _parse_network_flows(text: str, filename: str = "") -> list[NetworkFlowItem]
     if not raw_items and (lower_name.endswith(".csv") or "," in stripped.splitlines()[0]):
         try:
             reader = csv.DictReader(io.StringIO(stripped))
-            raw_items = [dict(r) for r in reader if any(r.values())]
+            for r in reader:
+                if any(r.values()):
+                    raw_items.append(dict(r))
+                    if len(raw_items) >= 200:
+                        break
         except Exception:
             pass
 
