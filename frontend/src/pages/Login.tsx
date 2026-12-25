@@ -127,10 +127,23 @@ export default function Login() {
   const location = useLocation();
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [slowNotice, setSlowNotice] = useState(false);
+  const [serverState, setServerState] = useState<"checking" | "ready" | "waking">("checking");
 
   // Wake up backend server while user enters credentials
   useEffect(() => {
-    warmUpBackend();
+    let active = true;
+    const slowTimer = setTimeout(() => {
+      if (active) setServerState((prev) => (prev === "checking" ? "waking" : prev));
+    }, 1500);
+
+    warmUpBackend().then((ok) => {
+      if (active) setServerState(ok ? "ready" : "waking");
+    });
+
+    return () => {
+      active = false;
+      clearTimeout(slowTimer);
+    };
   }, []);
 
   useEffect(() => {
@@ -342,6 +355,23 @@ export default function Login() {
           <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
             Select your workspace portal and sign in to your dashboard
           </p>
+          <div className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-slate-200 dark:border-slate-800 bg-white/80 dark:bg-slate-900/80 px-2.5 py-0.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+            <span
+              className={cn(
+                "h-1.5 w-1.5 rounded-full",
+                serverState === "ready"
+                  ? "bg-emerald-500"
+                  : serverState === "waking"
+                  ? "bg-amber-500 animate-pulse"
+                  : "bg-cyan-500 animate-pulse"
+              )}
+            />
+            {serverState === "ready"
+              ? "Security server ready"
+              : serverState === "waking"
+              ? "Waking cloud server (first visit takes ~20-40s)..."
+              : "Connecting to security server..."}
+          </div>
         </div>
 
         {/* ── Portal Switcher Tabs ────────────────────────────────────── */}

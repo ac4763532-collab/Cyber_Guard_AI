@@ -107,7 +107,7 @@ class Settings(BaseSettings):
     JWT_ALGORITHM: Literal["HS256", "HS384", "HS512"] = "HS256"
     JWT_ACCESS_TOKEN_EXPIRE_MINUTES: int = Field(default=60, ge=5, le=1440)
     JWT_REFRESH_TOKEN_EXPIRE_DAYS: int = Field(default=30, ge=1, le=365)
-    BCRYPT_ROUNDS: int = Field(default=12, ge=10, le=16)
+    BCRYPT_ROUNDS: int = Field(default=10, ge=10, le=16)
 
     # ────────────────────────────────────────────────────────────────────
     # RATE LIMITING

@@ -544,17 +544,16 @@ def login(
         password=body.password,
     )
 
-    from app.models.analyst import AnalystProfile
-    analyst_profile = db.execute(
-        select(AnalystProfile).where(AnalystProfile.user_id == user.id)
-    ).scalar_one_or_none()
-
     target_role = (body.target_role or "").lower().strip()
     if target_role == "organization":
         target_role = "organizer"
 
     # Respect the portal role the user is logging into
     if target_role == "analyst":
+        from app.models.analyst import AnalystProfile
+        analyst_profile = db.execute(
+            select(AnalystProfile).where(AnalystProfile.user_id == user.id)
+        ).scalar_one_or_none()
         user.role = "analyst"
         if not analyst_profile:
             profile = AnalystProfile.build_application(
@@ -577,8 +576,13 @@ def login(
         user.role = target_role
     elif target_role == "individual":
         user.role = "individual"
-    elif analyst_profile is not None:
-        user.role = "analyst"
+    else:
+        from app.models.analyst import AnalystProfile
+        analyst_profile = db.execute(
+            select(AnalystProfile).where(AnalystProfile.user_id == user.id)
+        ).scalar_one_or_none()
+        if analyst_profile is not None:
+            user.role = "analyst"
 
     tokens = build_token_response(
         user_id=user.id,
