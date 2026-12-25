@@ -1146,12 +1146,15 @@ async def _sync_messages_from_gmail(
                 body_text=parsed.get("body_text", "") or "",
                 sender=from_addr,
                 urls=parsed.get("urls", []) or [],
+                headers=headers_dict,
+                attachments=parsed.get("attachments", []) or [],
             )
             norm_dict = dict(event.normalized_payload or {})
             norm_dict["ml_evaluation"] = ml_eval
             event.normalized_payload = norm_dict
 
-            if agent_result.findings or ml_eval.get("verdict") == "phishing" or ml_eval.get("risk_score", 0) >= 60:
+            ml_score = float(ml_eval.get("risk_score", 0.0))
+            if agent_result.findings or ml_eval.get("verdict") in ("phishing", "suspicious") or ml_score >= 35.0:
                 for f in agent_result.findings:
                     f.workspace_id = workspace.id
                     f.primary_event_id = event.id
@@ -1169,13 +1172,12 @@ async def _sync_messages_from_gmail(
                     key=lambda s: sev_rank.get(s, 0),
                     default=EventSeverity.LOW,
                 )
-                ml_score = ml_eval.get("risk_score", 0)
-                if ml_score >= 75 or max_sev in [EventSeverity.HIGH, EventSeverity.CRITICAL]:
+                if ml_score >= 70.0 or max_sev in [EventSeverity.HIGH, EventSeverity.CRITICAL]:
                     event.severity = EventSeverity.HIGH if max_sev != EventSeverity.CRITICAL else max_sev
                     alert = SecurityAlert(
                         workspace_id=workspace.id,
                         title=f"Phishing Email Detected: {subject_header[:60]}",
-                        description=f"Gmail analysis flagged email from {from_addr}. ML confidence: {ml_eval.get('confidence', 0):.1%}. Triggered rules: {', '.join(f.rule_id for f in agent_result.findings) or 'ML-NLP-Classifier'}",
+                        description=f"Gmail analysis flagged email from {from_addr}. Risk score: {ml_score:.1f}%. Triggered rules: {', '.join(f.rule_id for f in agent_result.findings) or 'ML-NLP-Classifier'}",
                         severity=event.severity,
                         status=AlertStatus.NEW,
                         alert_type="security",

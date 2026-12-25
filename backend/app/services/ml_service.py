@@ -327,42 +327,49 @@ class MLSecurityEngine:
 
         # Header authentication checks (SPF / DKIM / DMARC / Reply-To mismatch)
         auth_raw = (headers.get("Authentication-Results") or "").lower()
-        if "spf=fail" in auth_raw or "spf=softfail" in auth_raw:
-            header_risk += 12.0
-            indicators.append("SPF authentication failed")
-        if "dkim=fail" in auth_raw:
-            header_risk += 12.0
-            indicators.append("DKIM signature verification failed")
-        if "dmarc=fail" in auth_raw:
-            header_risk += 12.0
-            indicators.append("DMARC policy check failed")
+        auth_passes = 0
+        auth_failures = 0
+        for proto in ("spf", "dkim", "dmarc"):
+            if f"{proto}=pass" in auth_raw:
+                auth_passes += 1
+            elif f"{proto}=fail" in auth_raw or f"{proto}=softfail" in auth_raw:
+                auth_failures += 1
+                header_risk += 12.0
+                indicators.append(f"{proto.upper()} authentication failed")
 
         sender_domain = sender.split("@")[-1].strip("> ").lower() if "@" in sender else ""
+        sender_root = ".".join(sender_domain.split(".")[-2:]) if "." in sender_domain else sender_domain
         reply_to = (headers.get("Reply-To") or "").lower()
+        has_reply_mismatch = False
         if reply_to and "@" in reply_to and sender_domain:
             reply_domain = reply_to.split("@")[-1].strip("> ")
             if reply_domain and reply_domain != sender_domain:
+                has_reply_mismatch = True
                 header_risk += 10.0
                 indicators.append(f"Reply-To domain mismatch ({reply_domain} vs {sender_domain})")
         header_risk = min(header_risk, 32.0)
 
         # URL & domain inspection
+        has_raw_ip_url = False
         for u in urls:
             u_lower = u.lower()
             if re.search(r'https?://\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}', u_lower):
+                has_raw_ip_url = True
                 url_risk += 24.0
                 indicators.append(f"Raw IP URL detected: {u}")
-            elif any(tok in u_lower for tok in ("verify", "login", "auth", "update", "restore", "apply", "fee", "claim", "payroll")):
+            elif auth_passes < 2 and any(tok in u_lower for tok in ("verify", "login", "auth", "update", "restore", "apply", "fee", "claim", "payroll")):
                 url_risk += 8.5
                 indicators.append(f"Suspicious action URL: {u}")
-            if sender_domain and sender_domain not in u_lower:
-                url_risk += 4.0
+            if auth_passes == 0 and sender_root and sender_root not in u_lower:
+                url_risk += 3.0
         url_risk = min(url_risk, 28.0)
 
         # Attachment risk
+        has_dangerous_attachment = False
         for att in attachments:
             fn = (att.get("filename") or "").lower()
             if fn.endswith((".exe", ".scr", ".js", ".vbs", ".bat", ".ps1", ".hta", ".iso")):
+                has_dangerous_attachment = True
                 url_risk = min(url_risk + 20.0, 35.0)
                 indicators.append(f"High-risk attachment: {att.get('filename')}")
 
@@ -378,10 +385,12 @@ class MLSecurityEngine:
         else:
             ml_phishing_prob = min((keyword_risk + header_risk + url_risk) / 100.0, 0.99)
 
-        # Continuous real-time score 0.0 - 100.0 (no hardcoded floors or jumps)
+        # Continuous real-time score 0.0 - 100.0 (with authenticated sender trust calibration)
         signal_total = keyword_risk + header_risk + url_risk
         blended_score = (ml_phishing_prob * 62.0) + min(signal_total, 38.0)
-        if ml_phishing_prob >= 0.85:
+        if auth_passes >= 2 and auth_failures == 0 and not has_reply_mismatch and not has_raw_ip_url and not has_dangerous_attachment:
+            blended_score -= auth_passes * 11.0
+        elif ml_phishing_prob >= 0.85 and auth_passes == 0:
             blended_score = max(blended_score, ml_phishing_prob * 86.0)
         final_risk_score = round(min(max(blended_score, 0.0), 100.0), 1)
 
