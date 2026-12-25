@@ -21,7 +21,9 @@ import {
   Plus, 
   RefreshCw,
   CheckCheck,
-  ShieldCheck
+  ShieldCheck,
+  FileText,
+  Download
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
@@ -99,6 +101,57 @@ export default function AnalystMessages() {
       }
     }
   }, [contacts, selectedSlug]);
+
+  const handleDownloadEml = async (emlId: string) => {
+    try {
+      const res = await api.get(`/email/messages/${emlId}/download`, { responseType: "blob" });
+      const blob = new Blob([res.data], { type: "message/rfc822" });
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `email_${emlId.split("-")[0]}.eml`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(url);
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to download .eml file.");
+    }
+  };
+
+  const renderMessageContent = (body: string, outgoing: boolean) => {
+    const match = body.match(/\[EML_FILE:([0-9a-fA-F-]+)\|([^\]]*)\]/);
+    const emlId = match?.[1];
+    const emlSubject = match?.[2];
+    const cleanText = body.replace(/\[EML_FILE:[^\]]+\]/g, "").trim();
+    return (
+      <div className="space-y-2">
+        {cleanText && <p className="whitespace-pre-wrap break-words">{cleanText}</p>}
+        {emlId && (
+          <div className={`p-2.5 rounded-xl border flex items-center justify-between gap-3 ${
+            outgoing
+              ? "bg-slate-950/20 border-slate-950/20"
+              : "bg-slate-100 dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100"
+          }`}>
+            <div className="flex items-center gap-2 min-w-0">
+              <FileText size={16} className="shrink-0 text-emerald-500" />
+              <div className="min-w-0">
+                <p className="font-mono text-[11px] font-bold truncate">email_{emlId.split("-")[0]}.eml</p>
+                <p className="text-[10px] opacity-80 truncate">{emlSubject || "Client email evidence"}</p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => handleDownloadEml(emlId)}
+              className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-bold bg-emerald-500 text-slate-950 hover:bg-emerald-400 transition"
+            >
+              <Download size={11} /> Download .eml
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  };
 
   const activeContact = contacts.find(
     (c) => c.user_slug.toLowerCase() === selectedSlug.toLowerCase() ||
@@ -339,7 +392,7 @@ export default function AnalystMessages() {
 
                           {/* Message Bubble: Emerald */}
                           <div className="p-3.5 rounded-2xl rounded-tr-xs bg-gradient-to-br from-emerald-600 to-emerald-500 text-white dark:text-slate-950 font-medium text-xs leading-relaxed shadow-sm">
-                            <p className="whitespace-pre-wrap break-words">{m.body}</p>
+                            {renderMessageContent(m.body, true)}
                           </div>
 
                           {/* Status Indicator */}
@@ -372,7 +425,7 @@ export default function AnalystMessages() {
 
                           {/* Message Bubble: Neutral Card */}
                           <div className="p-3.5 rounded-2xl rounded-tl-xs bg-white dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700/80 text-slate-800 dark:text-slate-100 text-xs leading-relaxed shadow-sm">
-                            <p className="whitespace-pre-wrap break-words">{m.body}</p>
+                            {renderMessageContent(m.body, false)}
                           </div>
 
                           {/* Client verification status */}

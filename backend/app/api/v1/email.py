@@ -15,8 +15,9 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any, List, Optional
 
+from email.message import EmailMessage
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, status
-from fastapi.responses import RedirectResponse
+from fastapi.responses import RedirectResponse, Response
 from sqlalchemy.orm.attributes import flag_modified
 from app.models.enums import AlertStatus, EventCategory, EventSeverity, FindingCategory, SourceStatus, SourceType
 from app.models.source import SecuritySource
@@ -386,6 +387,73 @@ def redetect_email_message(
         "score": score,
         "ml_evaluation": ml_eval,
     }
+
+
+@router.get("/messages/{event_id}/download", summary="Download an analyzed email as a .eml file")
+def download_eml_file(
+    event_id: uuid.UUID,
+    db: DBDep,
+    current_user: CurrentActiveUser,
+):
+    from app.models.direct_message import DirectMessage
+
+    ev = db.execute(
+        select(SecurityEvent).where(
+            SecurityEvent.id == event_id,
+            SecurityEvent.category == EventCategory.EMAIL,
+        )
+    ).scalar_one_or_none()
+    if ev is None:
+        raise HTTPException(status_code=404, detail="Email record not found.")
+
+    workspace = db.execute(
+        select(Workspace).where(Workspace.id == ev.workspace_id)
+    ).scalar_one_or_none()
+    is_owner = workspace is not None and workspace.owner_id == current_user.id
+    is_admin = str(current_user.role).lower() == "admin"
+
+    is_shared_via_dm = False
+    if not (is_owner or is_admin):
+        shared_msg = db.execute(
+            select(DirectMessage.id).where(
+                or_(
+                    DirectMessage.recipient_id == current_user.id,
+                    DirectMessage.sender_id == current_user.id,
+                ),
+                DirectMessage.body.contains(str(event_id)),
+            ).limit(1)
+        ).scalar_one_or_none()
+        is_shared_via_dm = shared_msg is not None
+
+    if not (is_owner or is_admin or is_shared_via_dm):
+        raise HTTPException(status_code=403, detail="Not authorized to download this .eml file.")
+
+    raw = ev.raw_payload or {}
+    norm = ev.normalized_payload or {}
+    headers = raw.get("headers", {}) or norm.get("headers", {})
+    body_text = raw.get("body_text", "") or raw.get("body", "") or norm.get("snippet", "") or ""
+    body_html = raw.get("body_html", "") or ""
+
+    msg = EmailMessage()
+    for hdr in ["From", "To", "Subject", "Date", "Reply-To", "Return-Path", "Authentication-Results", "Message-ID"]:
+        val = headers.get(hdr)
+        if val:
+            msg[hdr] = str(val)
+    if "From" not in msg:
+        msg["From"] = ev.email_address or "unknown@unknown.com"
+    if "Subject" not in msg:
+        msg["Subject"] = norm.get("subject") or "(No Subject)"
+
+    msg.set_content(body_text or "(No plain text content)")
+    if body_html:
+        msg.add_alternative(body_html, subtype="html")
+
+    short_id = str(ev.id).split("-")[0]
+    return Response(
+        content=msg.as_bytes(),
+        media_type="message/rfc822",
+        headers={"Content-Disposition": f'attachment; filename="email_{short_id}.eml"'},
+    )
 
 
 @router.get("/messages", response_model=List[EmailListItem], summary="List all analyzed emails")

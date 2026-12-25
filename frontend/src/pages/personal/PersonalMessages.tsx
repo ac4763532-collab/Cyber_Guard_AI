@@ -20,7 +20,10 @@ import {
   ShieldCheck,
   CheckCheck,
   Search,
-  Lock
+  Lock,
+  FileText,
+  Download,
+  X
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
@@ -65,11 +68,29 @@ export default function PersonalMessages() {
 
   const [targetInput, setTargetInput] = useState("");
   const [activeRecipient, setActiveRecipient] = useState(targetUserParam);
+  const [attachedEml, setAttachedEml] = useState<{ id: string; subject: string; sender: string; score?: number } | null>(null);
   const [inputText, setInputText] = useState(
-    evidenceRef ? `Hello! I would like your analysis on evidence item ${evidenceRef}.` : ""
+    evidenceRef ? "Hello! Please review this attached .eml file for phishing/threat analysis." : ""
   );
   const [isSending, setIsSending] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!evidenceRef) return;
+    api
+      .get<{ id: string; subject: string; sender: string; score: number }>(`/email/analyses/${evidenceRef}`)
+      .then((res) => {
+        setAttachedEml({
+          id: res.data.id,
+          subject: res.data.subject,
+          sender: res.data.sender,
+          score: res.data.score,
+        });
+      })
+      .catch(() => {
+        setAttachedEml({ id: evidenceRef, subject: "Attached Email Evidence", sender: "" });
+      });
+  }, [evidenceRef]);
 
   // Sync state if URL search param changes externally
   useEffect(() => {
@@ -152,16 +173,75 @@ export default function PersonalMessages() {
     toast.info(`Opened conversation with @${clean}`);
   };
 
+  const handleDownloadEml = async (emlId: string) => {
+    try {
+      const res = await api.get(`/email/messages/${emlId}/download`, { responseType: "blob" });
+      const blob = new Blob([res.data], { type: "message/rfc822" });
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `email_${emlId.split("-")[0]}.eml`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(url);
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to download .eml file.");
+    }
+  };
+
+  const renderMessageContent = (body: string, outgoing: boolean) => {
+    const match = body.match(/\[EML_FILE:([0-9a-fA-F-]+)\|([^\]]*)\]/);
+    const emlId = match?.[1];
+    const emlSubject = match?.[2];
+    const cleanText = body.replace(/\[EML_FILE:[^\]]+\]/g, "").trim();
+    return (
+      <div className="space-y-2">
+        {cleanText && <p className="whitespace-pre-wrap break-words">{cleanText}</p>}
+        {emlId && (
+          <div className={`p-2.5 rounded-xl border flex items-center justify-between gap-3 ${
+            outgoing
+              ? "bg-slate-950/20 border-slate-950/20 text-slate-950"
+              : "bg-slate-100 dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100"
+          }`}>
+            <div className="flex items-center gap-2 min-w-0">
+              <FileText size={16} className="shrink-0" />
+              <div className="min-w-0">
+                <p className="font-mono text-[11px] font-bold truncate">email_{emlId.split("-")[0]}.eml</p>
+                <p className="text-[10px] opacity-80 truncate">{emlSubject || "Suspicious email"}</p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => handleDownloadEml(emlId)}
+              className={`shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-bold transition ${
+                outgoing
+                  ? "bg-slate-950 text-cyan-400 hover:bg-slate-900"
+                  : "bg-cyan-500 text-slate-950 hover:bg-cyan-400"
+              }`}
+            >
+              <Download size={11} /> Download .eml
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  };
+
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!inputText.trim() || !activeRecipient || isSending) return;
+    if ((!inputText.trim() && !attachedEml) || !activeRecipient || isSending) return;
 
-    const textToSend = inputText.trim();
+    const baseText = inputText.trim() || "Please analyze this attached .eml file.";
+    const textToSend = attachedEml
+      ? `${baseText}\n[EML_FILE:${attachedEml.id}|${attachedEml.subject.replace(/[\[\]|]/g, "")}]`
+      : baseText;
     setIsSending(true);
 
     try {
       await api.post(`/direct-messages/${encodeURIComponent(activeRecipient)}`, { body: textToSend });
       setInputText("");
+      setAttachedEml(null);
       refetchMessages();
       refetchContacts();
     } catch (err: any) {
@@ -325,7 +405,7 @@ export default function PersonalMessages() {
 
                       {/* Message Bubble: Cyan */}
                       <div className="p-3.5 rounded-2xl rounded-tr-xs bg-gradient-to-br from-cyan-500 to-cyan-600 text-slate-950 font-medium text-xs leading-relaxed shadow-sm">
-                        <p className="whitespace-pre-wrap break-words">{msg.body}</p>
+                        {renderMessageContent(msg.body, true)}
                       </div>
 
                       {/* Read status */}
@@ -358,7 +438,7 @@ export default function PersonalMessages() {
 
                       {/* Message Bubble: Neutral Card */}
                       <div className="p-3.5 rounded-2xl rounded-tl-xs bg-white dark:bg-slate-800/95 border border-slate-200 dark:border-slate-700/80 text-slate-800 dark:text-slate-100 text-xs leading-relaxed shadow-sm">
-                        <p className="whitespace-pre-wrap break-words">{msg.body}</p>
+                        {renderMessageContent(msg.body, false)}
                       </div>
 
                       {/* Peer badge */}
@@ -376,7 +456,30 @@ export default function PersonalMessages() {
         </div>
 
         {/* Input Bar */}
-        <div className="p-3 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950/80">
+        <div className="p-3 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950/80 space-y-2">
+          {attachedEml && (
+            <div className="flex items-center justify-between gap-3 px-3 py-2 rounded-xl bg-cyan-500/10 border border-cyan-500/30 text-xs">
+              <div className="flex items-center gap-2 min-w-0">
+                <FileText size={15} className="text-cyan-500 shrink-0" />
+                <div className="min-w-0">
+                  <p className="font-mono font-bold text-cyan-600 dark:text-cyan-400 truncate">
+                    Attached: email_{attachedEml.id.split("-")[0]}.eml
+                  </p>
+                  <p className="text-[11px] text-slate-600 dark:text-slate-300 truncate">
+                    {attachedEml.subject}{attachedEml.score !== undefined ? ` (Risk: ${Number(attachedEml.score).toFixed(1)}%)` : ""}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAttachedEml(null)}
+                className="text-slate-400 hover:text-rose-500 p-1"
+                title="Remove attachment"
+              >
+                <X size={14} />
+              </button>
+            </div>
+          )}
           <form onSubmit={handleSend} className="flex gap-2">
             <Input
               value={inputText}
@@ -387,7 +490,7 @@ export default function PersonalMessages() {
             />
             <Button
               type="submit"
-              disabled={!activeRecipient || !inputText.trim() || isSending}
+              disabled={!activeRecipient || (!inputText.trim() && !attachedEml) || isSending}
               className="bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold px-4 h-10 shadow-xs"
             >
               <Send size={14} />
