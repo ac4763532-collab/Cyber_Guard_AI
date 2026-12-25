@@ -579,14 +579,15 @@ async def upload_network_flows(
     file: Optional[UploadFile] = File(None),
     raw_flows: Optional[str] = Form(None),
 ) -> dict[str, Any]:
+    from app.api.v1.logs import decode_uploaded_text
+
     content = ""
     filename = ""
     if file is not None:
         raw_bytes = await file.read()
-        content = raw_bytes.decode("utf-8", errors="replace")
-        filename = file.filename or ""
+        content, filename = decode_uploaded_text(raw_bytes, file.filename or "")
     elif raw_flows:
-        content = raw_flows
+        content = raw_flows.replace("\x00", "")
 
     flows = _parse_network_flows(content, filename)
     if not flows:

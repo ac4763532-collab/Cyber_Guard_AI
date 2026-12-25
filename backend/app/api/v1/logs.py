@@ -8,10 +8,12 @@ Linux syslog/journald, SSH authentication logs, and database audit logs.
 from __future__ import annotations
 
 import csv
+import gzip
 import hashlib
 import io
 import json
 import uuid
+import zipfile
 from datetime import datetime, timedelta, timezone
 from typing import Any, List, Optional
 
@@ -266,6 +268,54 @@ def list_log_events(
     return res_list
 
 
+def decode_uploaded_text(raw_bytes: bytes, filename: str = "") -> tuple[str, str]:
+    """Decode uploaded log/flow bytes, unpacking .zip/.gz and stripping NUL bytes for Postgres."""
+    lower_name = (filename or "").lower()
+
+    if raw_bytes.startswith(b"PK\x03\x04") or lower_name.endswith(".zip"):
+        try:
+            with zipfile.ZipFile(io.BytesIO(raw_bytes)) as zf:
+                members = [
+                    m for m in zf.namelist()
+                    if not m.endswith("/") and "__MACOSX" not in m
+                ]
+                if not members:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail="The uploaded ZIP archive is empty.",
+                    )
+                preferred = next(
+                    (m for m in members if m.lower().endswith((".csv", ".json", ".log", ".txt"))),
+                    members[0],
+                )
+                raw_bytes = zf.read(preferred)
+                filename = preferred
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Could not read ZIP archive: {exc}",
+            ) from exc
+    elif raw_bytes.startswith(b"\x1f\x8b") or lower_name.endswith(".gz"):
+        try:
+            raw_bytes = gzip.decompress(raw_bytes)
+            if filename.lower().endswith(".gz"):
+                filename = filename[:-3]
+        except Exception as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Could not decompress GZIP file: {exc}",
+            ) from exc
+
+    if raw_bytes.startswith((b"\xff\xfe", b"\xfe\xff")):
+        text = raw_bytes.decode("utf-16", errors="replace")
+    else:
+        text = raw_bytes.decode("utf-8", errors="replace")
+
+    return text.replace("\x00", ""), filename
+
+
 def _parse_log_entries(text: str, filename: str = "") -> list[dict[str, Any]]:
     """Parse uploaded log text (JSON, CSV, or plain log lines) into normalized dicts."""
     stripped = text.strip()
@@ -324,10 +374,9 @@ async def upload_logs(
     filename = ""
     if file is not None:
         raw_bytes = await file.read()
-        content = raw_bytes.decode("utf-8", errors="replace")
-        filename = file.filename or ""
+        content, filename = decode_uploaded_text(raw_bytes, file.filename or "")
     elif raw_logs:
-        content = raw_logs
+        content = raw_logs.replace("\x00", "")
 
     entries = _parse_log_entries(content, filename)
     if not entries:
