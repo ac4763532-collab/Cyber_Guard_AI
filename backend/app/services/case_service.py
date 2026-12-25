@@ -568,8 +568,8 @@ def create_case(
         organization_id=ws.organization_id if ws else None,
         metadata={
             "case_number": case_number,
-            "priority": priority.value,
-            "severity": case.severity.value,
+            "priority": priority.value if hasattr(priority, "value") else str(priority),
+            "severity": case.severity.value if hasattr(case.severity, "value") else str(case.severity),
             "incident_id": str(dto.incident_id) if dto.incident_id else None,
             "assigned_to_id": (
                 str(dto.assigned_to_id) if dto.assigned_to_id else None
@@ -584,7 +584,7 @@ def create_case(
             "case_number": case_number,
             "workspace_id": str(workspace_id),
             "incident_id": str(dto.incident_id) if dto.incident_id else None,
-            "priority": priority.value,
+            "priority": priority.value if hasattr(priority, "value") else str(priority),
         },
     )
 

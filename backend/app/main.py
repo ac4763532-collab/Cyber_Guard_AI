@@ -83,6 +83,7 @@ try:
 except Exception:
     pass
 
+import re
 import threading
 import time
 import uuid
@@ -594,6 +595,14 @@ async def validation_error_handler(
     headers = {}
     if correlation_id:
         headers[HEADER_CORRELATION_ID] = correlation_id
+    origin = request.headers.get("origin")
+    if origin and (
+        origin in settings.cors_origins_list
+        or re.match(r"^https://.*(\.pages\.dev|\.onrender\.com)$", origin)
+    ):
+        headers["Access-Control-Allow-Origin"] = origin
+        headers["Access-Control-Allow-Credentials"] = "true"
+        headers["Vary"] = "Origin"
 
     return JSONResponse(
         status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -636,6 +645,14 @@ async def unhandled_exception_handler(
     headers = {}
     if correlation_id:
         headers[HEADER_CORRELATION_ID] = correlation_id
+    origin = request.headers.get("origin")
+    if origin and (
+        origin in settings.cors_origins_list
+        or re.match(r"^https://.*(\.pages\.dev|\.onrender\.com)$", origin)
+    ):
+        headers["Access-Control-Allow-Origin"] = origin
+        headers["Access-Control-Allow-Credentials"] = "true"
+        headers["Vary"] = "Origin"
 
     return JSONResponse(
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
