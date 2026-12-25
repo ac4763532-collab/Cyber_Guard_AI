@@ -94,6 +94,7 @@ export default function EmailAnalysis() {
   }
 
   const isPhishing = data.verdict === "phishing";
+  const isSuspicious = data.verdict === "suspicious";
 
   return (
     <div className="space-y-6 animate-in fade-in duration-300">
@@ -110,7 +111,13 @@ export default function EmailAnalysis() {
 
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-slate-800 pb-5">
         <div>
-          <span className={`text-xs font-bold uppercase tracking-wider px-2 py-0.5 rounded-full ${isPhishing ? "text-rose-400 bg-rose-500/10 border border-rose-500/30" : "text-emerald-400 bg-emerald-500/10 border border-emerald-500/30"}`}>
+          <span className={`text-xs font-bold uppercase tracking-wider px-2 py-0.5 rounded-full ${
+            isPhishing
+              ? "text-rose-400 bg-rose-500/10 border border-rose-500/30"
+              : isSuspicious
+              ? "text-amber-400 bg-amber-500/10 border border-amber-500/30"
+              : "text-emerald-400 bg-emerald-500/10 border border-emerald-500/30"
+          }`}>
             {data.verdict.toUpperCase()} (Score: {data.score}%)
           </span>
           <h1 className="text-2xl font-black text-slate-100 tracking-tight mt-2">

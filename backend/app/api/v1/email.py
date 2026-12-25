@@ -484,6 +484,8 @@ def get_email_analysis(
     )
 
     raw = ev.raw_payload or {}
+    norm = ev.normalized_payload or {}
+    ml_eval = norm.get("ml_evaluation") or {}
     headers = raw.get("headers", {})
     urls = raw.get("urls", [])
     attachments = raw.get("attachments", [])
@@ -491,12 +493,16 @@ def get_email_analysis(
 
     verdict = "clean"
     score = 4
-    if ev.severity in [EventSeverity.HIGH, EventSeverity.CRITICAL]:
+    if ev.severity in [EventSeverity.HIGH, EventSeverity.CRITICAL] or ml_eval.get("verdict") == "phishing":
         verdict = "phishing"
-        score = 94
-    elif findings:
+        score = max(int(ml_eval.get("risk_score", 94)), 75)
+    elif ev.severity == EventSeverity.MEDIUM or findings or ml_eval.get("verdict") == "suspicious":
         verdict = "suspicious"
-        score = 68
+        score = max(int(ml_eval.get("risk_score", 68)), 40)
+    elif isinstance(ml_eval.get("risk_score"), (int, float)):
+        score = int(ml_eval["risk_score"])
+
+    confidence_val = float(ml_eval.get("confidence", 0.95 if findings else (0.75 if verdict != "clean" else 0.85)))
 
     triggered = [
         {
@@ -508,6 +514,15 @@ def get_email_analysis(
         }
         for f in findings
     ]
+    if not triggered and ml_eval.get("indicators"):
+        for idx, ind in enumerate(ml_eval["indicators"], 1):
+            triggered.append({
+                "rule_id": f"ML-IND-{idx}",
+                "title": "ML Phishing / Heuristic Indicator",
+                "description": str(ind),
+                "severity": "high" if verdict == "phishing" else "medium",
+                "confidence": confidence_val,
+            })
 
     return EmailAnalysisDetail(
         id=str(ev.id),
@@ -517,8 +532,8 @@ def get_email_analysis(
         received_at=ev.received_at.isoformat(),
         verdict=verdict,
         score=score,
-        confidence=0.95 if findings else 0.20,
-        status="flagged" if verdict == "phishing" else ("analyzing" if verdict == "suspicious" else "verified"),
+        confidence=confidence_val,
+        status="flagged" if verdict in ("phishing", "suspicious") else "verified",
         auth_results={"raw": headers.get("Authentication-Results", "None")},
         headers=headers,
         urls_found=urls,
