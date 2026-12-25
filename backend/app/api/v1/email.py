@@ -523,13 +523,12 @@ def save_eml_to_case(
 
     sec_case = case_service.create_case(
         db,
-        workspace=analyst_ws,
-        creator=current_user,
-        payload=case_dto,
+        dto=case_dto,
+        actor=current_user,
     )
 
     evidence = SecurityEvidence.build(
-        workspace_id=analyst_ws.id,
+        workspace_id=sec_case.workspace_id,
         case_id=sec_case.id,
         original_filename=filename,
         stored_filename=filename,
