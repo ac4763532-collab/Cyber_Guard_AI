@@ -285,7 +285,7 @@ def decode_uploaded_text(raw_bytes: bytes, filename: str = "") -> tuple[str, str
                         detail="The uploaded ZIP archive is empty.",
                     )
                 preferred = next(
-                    (m for m in members if m.lower().endswith((".csv", ".json", ".log", ".txt"))),
+                    (m for m in members if m.lower().endswith((".evtx", ".csv", ".json", ".log", ".txt"))),
                     members[0],
                 )
                 raw_bytes = zf.read(preferred)
@@ -314,6 +314,115 @@ def decode_uploaded_text(raw_bytes: bytes, filename: str = "") -> tuple[str, str
         text = raw_bytes.decode("utf-8", errors="replace")
 
     return text.replace("\x00", ""), filename
+
+
+def _parse_evtx_bytes(raw_bytes: bytes, max_records: int = 150) -> list[dict[str, Any]]:
+    """Parse Windows Event Log (.evtx) binary bytes into normalized log dicts."""
+    import tempfile
+    import xml.etree.ElementTree as ET
+    from pathlib import Path
+
+    try:
+        from Evtx.Evtx import Evtx
+    except ImportError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="EVTX parser dependency (python-evtx) is not installed on the server.",
+        ) from exc
+
+    entries: list[dict[str, Any]] = []
+    tmp_path: Optional[Path] = None
+    try:
+        with tempfile.NamedTemporaryFile(suffix=".evtx", delete=False) as tf:
+            tf.write(raw_bytes)
+            tmp_path = Path(tf.name)
+
+        with Evtx(str(tmp_path)) as log:
+            for record in log.records():
+                try:
+                    xml_str = record.xml().replace("\x00", "")
+                    root = ET.fromstring(xml_str)
+                    ns = ""
+                    if root.tag.startswith("{"):
+                        ns = root.tag.split("}")[0] + "}"
+
+                    sys_el = root.find(f"{ns}System")
+                    event_id = sys_el.findtext(f"{ns}EventID") if sys_el is not None else None
+                    computer = sys_el.findtext(f"{ns}Computer") if sys_el is not None else None
+                    channel = sys_el.findtext(f"{ns}Channel") if sys_el is not None else None
+                    level_raw = sys_el.findtext(f"{ns}Level") if sys_el is not None else None
+                    time_el = sys_el.find(f"{ns}TimeCreated") if sys_el is not None else None
+                    timestamp = time_el.attrib.get("SystemTime") if time_el is not None else None
+
+                    event_data: dict[str, str] = {}
+                    ed_el = root.find(f"{ns}EventData")
+                    if ed_el is not None:
+                        for data_el in ed_el.findall(f"{ns}Data"):
+                            key = data_el.attrib.get("Name") or "Data"
+                            val = (data_el.text or "").replace("\x00", "").strip()
+                            if val:
+                                event_data[key] = val
+
+                    username = (
+                        event_data.get("TargetUserName")
+                        or event_data.get("SubjectUserName")
+                        or event_data.get("User")
+                    )
+                    source_ip = event_data.get("IpAddress") or event_data.get("SourceAddress")
+                    process_name = event_data.get("NewProcessName") or event_data.get("ProcessName")
+                    command_line = event_data.get("CommandLine")
+
+                    sev = "INFO"
+                    if level_raw in ("1", "2") or event_id in ("4625", "4672", "4688", "4697", "4698", "4720", "1102"):
+                        sev = "HIGH" if event_id in ("4625", "4672", "1102", "4697", "4698") or level_raw in ("1", "2") else "MEDIUM"
+
+                    summary_parts = [f"EventID={event_id or 'unknown'}"]
+                    if channel:
+                        summary_parts.append(f"Channel={channel}")
+                    if username:
+                        summary_parts.append(f"User={username}")
+                    if source_ip:
+                        summary_parts.append(f"IP={source_ip}")
+                    if process_name:
+                        summary_parts.append(f"Process={process_name}")
+                    if command_line:
+                        summary_parts.append(f"Cmd={command_line[:180]}")
+
+                    entries.append({
+                        "event_id": event_id,
+                        "event_type": (
+                            "failed_login" if event_id == "4625" else
+                            "privilege_escalation" if event_id in ("4672", "4673") else
+                            "process_creation" if event_id == "4688" else
+                            f"windows_event_{event_id}" if event_id else "windows_evtx"
+                        ),
+                        "hostname": computer or "windows-host",
+                        "username": username,
+                        "source_ip": source_ip,
+                        "process_name": process_name,
+                        "severity": sev,
+                        "timestamp": timestamp,
+                        "channel": channel,
+                        "message": " | ".join(summary_parts),
+                        "event_data": event_data,
+                    })
+                    if len(entries) >= max_records:
+                        break
+                except Exception:
+                    continue
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Could not parse .evtx file: {exc}",
+        ) from exc
+    finally:
+        if tmp_path is not None and tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
+
+    return entries
 
 
 def _parse_log_entries(text: str, filename: str = "") -> list[dict[str, Any]]:
@@ -381,17 +490,30 @@ async def upload_logs(
 ) -> dict[str, Any]:
     content = ""
     filename = ""
+    entries: list[dict[str, Any]] = []
     if file is not None:
         raw_bytes = await file.read()
-        content, filename = decode_uploaded_text(raw_bytes, file.filename or "")
+        filename = file.filename or ""
+        if raw_bytes.startswith(b"ElfFile") or filename.lower().endswith(".evtx"):
+            entries = _parse_evtx_bytes(raw_bytes)
+        else:
+            content, filename = decode_uploaded_text(raw_bytes, filename)
+            if filename.lower().endswith(".evtx"):
+                # Re-read raw bytes from zip if an .evtx was nested inside a .zip
+                import zipfile
+                if raw_bytes.startswith(b"PK\x03\x04"):
+                    with zipfile.ZipFile(io.BytesIO(raw_bytes)) as zf:
+                        entries = _parse_evtx_bytes(zf.read(filename))
+            else:
+                entries = _parse_log_entries(content, filename)
     elif raw_logs:
         content = raw_logs.replace("\x00", "")
+        entries = _parse_log_entries(content, filename)
 
-    entries = _parse_log_entries(content, filename)
     if not entries:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="No valid log entries found. Upload a .log, .txt, .json, or .csv file, or paste log lines.",
+            detail="No valid log entries found. Upload a .evtx, .log, .txt, .json, .csv, or .zip file, or paste log lines.",
         )
 
     workspace = _get_user_workspace(db, current_user)

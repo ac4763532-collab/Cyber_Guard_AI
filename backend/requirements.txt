@@ -59,3 +59,4 @@ pytest-asyncio==0.24.0
 pytest-cov==5.0.0
 
 firebase-admin>=6.5.0
+python-evtx>=0.8.1

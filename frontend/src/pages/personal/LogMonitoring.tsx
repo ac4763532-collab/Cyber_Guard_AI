@@ -556,7 +556,7 @@ export default function LogMonitoring() {
                 const formData = new FormData();
                 if (uploadFile) formData.append("file", uploadFile);
                 if (rawLogsText.trim()) formData.append("raw_logs", rawLogsText.trim());
-                const { data: res } = await api.post("/logs/upload", formData);
+                const { data: res } = await api.post("/logs/upload", formData, { timeout: 60000 });
                 toast.success(res?.message || "Logs uploaded and analyzed!");
                 setShowUploadModal(false);
                 setUploadFile(null);
@@ -572,11 +572,11 @@ export default function LogMonitoring() {
           >
             <div>
               <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                Log File (.log, .txt, .json, .csv)
+                Log File (.evtx, .log, .txt, .json, .csv, .zip)
               </label>
               <input
                 type="file"
-                accept=".log,.txt,.json,.csv"
+                accept=".evtx,.log,.txt,.json,.csv,.zip,.gz"
                 onChange={(e) => setUploadFile(e.target.files?.[0] || null)}
                 className="w-full text-xs text-slate-300 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-cyan-500/15 file:text-cyan-400 hover:file:bg-cyan-500/25 bg-slate-950 border border-slate-800 rounded-lg p-2"
               />
