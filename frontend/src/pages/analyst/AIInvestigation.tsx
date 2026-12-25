@@ -5,8 +5,8 @@
  */
 
 import { useState, useEffect } from "react";
-import { useNavigate } from "react-router-dom";
-import { useQuery, useMutation } from "@tanstack/react-query";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   Microscope,
   Sparkles,
@@ -17,6 +17,14 @@ import {
   FolderOpen,
   ShieldAlert,
   Database,
+  RefreshCw,
+  Download,
+  Link2,
+  Paperclip,
+  ShieldCheck,
+  AlertTriangle,
+  Code2,
+  Cpu,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/Card";
@@ -32,21 +40,58 @@ interface CaseItem {
   severity?: string;
   status?: string;
   created_at?: string;
+  context?: Record<string, any>;
 }
 
 interface EvidenceItem {
   id: string;
   filename?: string;
+  original_filename?: string;
   title?: string;
   evidence_type?: string;
   sha256_hash?: string;
+  content_hash?: string;
+  event_ids?: string[];
   created_at?: string;
+}
+
+interface EmailAnalysisDetail {
+  id: string;
+  sender: string;
+  recipient?: string | null;
+  subject: string;
+  received_at: string;
+  verdict: string;
+  score: number;
+  confidence: number;
+  status: string;
+  auth_results: {
+    raw?: string;
+    spf?: string;
+    dkim?: string;
+    dmarc?: string;
+  };
+  headers: Record<string, string>;
+  urls_found: string[];
+  attachments: Array<Record<string, any>>;
+  triggered_rules: Array<Record<string, any>>;
+  body_excerpt: string;
+  ml_evaluation?: Record<string, any> | null;
+}
+
+function extractDomain(addr?: string | null): string {
+  if (!addr) return "";
+  const m = addr.match(/@([a-zA-Z0-9.-]+)/);
+  return m?.[1] ? m[1].toLowerCase() : "";
 }
 
 export default function AIInvestigation() {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const urlCaseId = searchParams.get("caseId") || "";
   const [activeDomain, setActiveDomain] = useState<"email" | "log" | "network">("email");
-  const [selectedCaseId, setSelectedCaseId] = useState<string>("");
+  const [selectedCaseId, setSelectedCaseId] = useState<string>(urlCaseId);
 
   const { data: cases = [], isLoading: loadingCases } = useQuery<CaseItem[]>({
     queryKey: ["analyst-workbench-cases"],
@@ -58,12 +103,25 @@ export default function AIInvestigation() {
   });
 
   useEffect(() => {
-    if (cases.length > 0 && !selectedCaseId && cases[0]) {
+    if (urlCaseId) {
+      setSelectedCaseId(urlCaseId);
+      setActiveDomain("email");
+    } else if (cases.length > 0 && !selectedCaseId && cases[0]) {
       setSelectedCaseId(cases[0].id);
     }
-  }, [cases, selectedCaseId]);
+  }, [urlCaseId, cases, selectedCaseId]);
 
   const activeCase = cases.find((c) => c.id === selectedCaseId);
+
+  const { data: caseDetail } = useQuery<CaseItem | null>({
+    queryKey: ["analyst-workbench-case-detail", selectedCaseId],
+    queryFn: async () => {
+      if (!selectedCaseId) return null;
+      const res = await api.get<CaseItem>(`/cases/${selectedCaseId}`);
+      return res.data;
+    },
+    enabled: Boolean(selectedCaseId),
+  });
 
   const { data: evidence = [], isLoading: loadingEvidence } = useQuery<EvidenceItem[]>({
     queryKey: ["analyst-workbench-evidence", selectedCaseId],
@@ -74,6 +132,58 @@ export default function AIInvestigation() {
     },
     enabled: Boolean(selectedCaseId),
   });
+
+  const emailEventId: string =
+    caseDetail?.context?.email_event_id ||
+    evidence.find((ev) => Array.isArray(ev.event_ids) && ev.event_ids.length > 0)?.event_ids?.[0] ||
+    "";
+
+  const {
+    data: emailForensics,
+    isLoading: loadingEmailForensics,
+    isFetching: fetchingEmailForensics,
+  } = useQuery<EmailAnalysisDetail | null>({
+    queryKey: ["analyst-workbench-email-forensics", emailEventId],
+    queryFn: async () => {
+      if (!emailEventId) return null;
+      const res = await api.get<EmailAnalysisDetail>(`/email/analyses/${emailEventId}`);
+      return res.data;
+    },
+    enabled: Boolean(emailEventId) && activeDomain === "email",
+  });
+
+  const redetectMutation = useMutation({
+    mutationFn: async () => {
+      if (!emailEventId) throw new Error("No linked .eml event found for this case.");
+      const res = await api.post(`/email/messages/${emailEventId}/redetect`);
+      return res.data;
+    },
+    onSuccess: (data: any) => {
+      toast.success(`Deep investigation complete — ${String(data?.verdict || "updated").toUpperCase()} (${Number(data?.score ?? 0).toFixed(1)}/100)`);
+      queryClient.invalidateQueries({ queryKey: ["analyst-workbench-email-forensics", emailEventId] });
+    },
+    onError: (err: any) => {
+      toast.error(err?.response?.data?.detail || err?.message || "Failed to run deep email investigation.");
+    },
+  });
+
+  const handleDownloadEml = async () => {
+    if (!emailEventId) return;
+    try {
+      const res = await api.get(`/email/messages/${emailEventId}/download`, { responseType: "blob" });
+      const blob = new Blob([res.data], { type: "message/rfc822" });
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = caseDetail?.context?.eml_filename || `email_${emailEventId.split("-")[0]}.eml`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(url);
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to download .eml file.");
+    }
+  };
 
   const generateReportMutation = useMutation({
     mutationFn: async () => {
@@ -163,7 +273,11 @@ export default function AIInvestigation() {
         {cases.length > 0 && (
           <select
             value={selectedCaseId}
-            onChange={(e) => setSelectedCaseId(e.target.value)}
+            onChange={(e) => {
+              const id = e.target.value;
+              setSelectedCaseId(id);
+              setSearchParams(id ? { caseId: id } : {});
+            }}
             className="rounded-lg bg-slate-900 border border-slate-800 px-3 py-2 text-xs text-slate-200 focus:outline-none focus:ring-2 focus:ring-emerald-500"
           >
             {cases.map((c) => (
@@ -276,6 +390,240 @@ export default function AIInvestigation() {
               </Button>
             </CardContent>
           </Card>
+
+          {/* Detailed Technical Email Investigation Workbench */}
+          {activeDomain === "email" && emailEventId && (
+            <Card className="lg:col-span-3 bg-slate-900 border-slate-800">
+              <CardHeader className="border-b border-slate-800/80 pb-4">
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                  <div>
+                    <span className="text-[10px] font-mono uppercase tracking-wider text-cyan-400">
+                      Technical Email Forensics • Event {emailEventId.slice(0, 8)}
+                    </span>
+                    <CardTitle className="text-lg text-slate-100 mt-1 flex items-center gap-2">
+                      <Mail size={18} className="text-cyan-400" />
+                      {emailForensics?.subject || caseDetail?.context?.email_subject || "Email Investigation"}
+                    </CardTitle>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={handleDownloadEml}
+                      className="border-slate-700 text-slate-200 hover:bg-slate-800 text-xs"
+                    >
+                      <Download size={13} className="mr-1.5" />
+                      Download .eml
+                    </Button>
+                    <Button
+                      size="sm"
+                      onClick={() => redetectMutation.mutate()}
+                      disabled={redetectMutation.isPending || fetchingEmailForensics}
+                      className="bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs"
+                    >
+                      <RefreshCw size={13} className={`mr-1.5 ${redetectMutation.isPending ? "animate-spin" : ""}`} />
+                      {redetectMutation.isPending ? "Investigating..." : "Run Deep Re-Investigation"}
+                    </Button>
+                  </div>
+                </div>
+              </CardHeader>
+
+              <CardContent className="p-5 space-y-5 text-xs">
+                {loadingEmailForensics || !emailForensics ? (
+                  <div className="py-10 text-center">
+                    <Spinner label="Running technical email forensics..." />
+                  </div>
+                ) : (
+                  <>
+                    {/* Top Telemetry Strip */}
+                    <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                      <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800">
+                        <p className="text-[10px] font-mono uppercase text-slate-500">Verdict</p>
+                        <p className={`text-base font-black uppercase mt-1 ${
+                          emailForensics.verdict === "phishing"
+                            ? "text-rose-400"
+                            : emailForensics.verdict === "suspicious"
+                            ? "text-amber-400"
+                            : "text-emerald-400"
+                        }`}>
+                          {emailForensics.verdict}
+                        </p>
+                      </div>
+                      <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800">
+                        <p className="text-[10px] font-mono uppercase text-slate-500">Risk Score</p>
+                        <p className="text-base font-black font-mono text-slate-100 mt-1">
+                          {Number(emailForensics.score).toFixed(1)} / 100
+                        </p>
+                      </div>
+                      <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800">
+                        <p className="text-[10px] font-mono uppercase text-slate-500">Model Confidence</p>
+                        <p className="text-base font-black font-mono text-cyan-400 mt-1">
+                          {Number(emailForensics.confidence).toFixed(1)}%
+                        </p>
+                      </div>
+                      <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800">
+                        <p className="text-[10px] font-mono uppercase text-slate-500">Auth (SPF / DKIM / DMARC)</p>
+                        <div className="flex items-center gap-1.5 mt-1.5 font-mono text-[11px] uppercase">
+                          {(["spf", "dkim", "dmarc"] as const).map((proto) => {
+                            const val = (emailForensics.auth_results?.[proto] || "none").toLowerCase();
+                            const cls =
+                              val === "pass"
+                                ? "bg-emerald-500/15 text-emerald-400 border-emerald-500/30"
+                                : val === "fail" || val === "softfail"
+                                ? "bg-rose-500/15 text-rose-400 border-rose-500/30"
+                                : "bg-slate-800 text-slate-400 border-slate-700";
+                            return (
+                              <span key={proto} className={`px-1.5 py-0.5 rounded border ${cls}`}>
+                                {proto}:{val}
+                              </span>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Envelope & Domain Alignment + Triggered Rules */}
+                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                      <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-2.5">
+                        <h4 className="font-bold text-slate-200 flex items-center gap-2">
+                          <ShieldCheck size={14} className="text-cyan-400" />
+                          Envelope &amp; Sender Alignment
+                        </h4>
+                        {(() => {
+                          const fromDom = extractDomain(emailForensics.headers?.From || emailForensics.sender);
+                          const replyDom = extractDomain(emailForensics.headers?.["Reply-To"]);
+                          const returnDom = extractDomain(emailForensics.headers?.["Return-Path"]);
+                          const mismatch =
+                            (replyDom && fromDom && replyDom !== fromDom) ||
+                            (returnDom && fromDom && returnDom !== fromDom);
+                          return (
+                            <>
+                              {mismatch && (
+                                <div className="p-2 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-300 text-[11px] flex items-center gap-2">
+                                  <AlertTriangle size={13} className="shrink-0" />
+                                  Domain mismatch detected between From ({fromDom}) and Reply-To/Return-Path ({replyDom || returnDom}).
+                                </div>
+                              )}
+                              <dl className="grid grid-cols-3 gap-y-1.5 text-[11px] font-mono">
+                                <dt className="text-slate-500">From:</dt>
+                                <dd className="col-span-2 text-slate-200 break-all">{emailForensics.headers?.From || emailForensics.sender}</dd>
+                                <dt className="text-slate-500">To:</dt>
+                                <dd className="col-span-2 text-slate-300 break-all">{emailForensics.recipient || emailForensics.headers?.To || "N/A"}</dd>
+                                <dt className="text-slate-500">Reply-To:</dt>
+                                <dd className="col-span-2 text-slate-300 break-all">{emailForensics.headers?.["Reply-To"] || "None"}</dd>
+                                <dt className="text-slate-500">Return-Path:</dt>
+                                <dd className="col-span-2 text-slate-300 break-all">{emailForensics.headers?.["Return-Path"] || "None"}</dd>
+                                <dt className="text-slate-500">Message-ID:</dt>
+                                <dd className="col-span-2 text-slate-400 break-all">{emailForensics.headers?.["Message-ID"] || "None"}</dd>
+                                <dt className="text-slate-500">SHA-256:</dt>
+                                <dd className="col-span-2 text-slate-400 break-all">{caseDetail?.context?.sha256 || evidence[0]?.content_hash || "N/A"}</dd>
+                              </dl>
+                            </>
+                          );
+                        })()}
+                      </div>
+
+                      <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-2.5">
+                        <h4 className="font-bold text-slate-200 flex items-center gap-2">
+                          <Cpu size={14} className="text-emerald-400" />
+                          ML Engine &amp; Triggered Indicators ({emailForensics.triggered_rules.length})
+                        </h4>
+                        {emailForensics.ml_evaluation?.score_breakdown && (
+                          <div className="grid grid-cols-2 gap-1.5 text-[11px] font-mono">
+                            {Object.entries(emailForensics.ml_evaluation.score_breakdown).map(([k, v]) => (
+                              <div key={k} className="flex items-center justify-between px-2 py-1 rounded bg-slate-900 border border-slate-800">
+                                <span className="text-slate-400 truncate">{k}</span>
+                                <span className="text-cyan-400 font-bold">{typeof v === "number" ? v.toFixed(1) : String(v)}</span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                        {emailForensics.triggered_rules.length === 0 ? (
+                          <p className="text-slate-500 text-[11px]">No heuristic or ML rules fired.</p>
+                        ) : (
+                          <ul className="space-y-1.5 max-h-40 overflow-y-auto">
+                            {emailForensics.triggered_rules.map((r, i) => (
+                              <li key={i} className="p-2 rounded bg-slate-900 border border-slate-800 text-[11px]">
+                                <span className="font-bold text-amber-400">{r.rule || r.name || "Indicator"}</span>
+                                {(r.detail || r.reason || r.description) && (
+                                  <p className="text-slate-400 mt-0.5">{r.detail || r.reason || r.description}</p>
+                                )}
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Extracted URLs & Attachments */}
+                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                      <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-2">
+                        <h4 className="font-bold text-slate-200 flex items-center gap-2">
+                          <Link2 size={14} className="text-cyan-400" />
+                          Extracted URLs / IOCs ({emailForensics.urls_found.length})
+                        </h4>
+                        {emailForensics.urls_found.length === 0 ? (
+                          <p className="text-slate-500 text-[11px]">No URLs extracted from message body.</p>
+                        ) : (
+                          <ul className="space-y-1 max-h-36 overflow-y-auto font-mono text-[11px]">
+                            {emailForensics.urls_found.map((u, idx) => (
+                              <li key={idx} className="p-1.5 rounded bg-slate-900 border border-slate-800 text-amber-300 break-all">
+                                {u}
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+
+                      <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-2">
+                        <h4 className="font-bold text-slate-200 flex items-center gap-2">
+                          <Paperclip size={14} className="text-cyan-400" />
+                          Attachments ({emailForensics.attachments.length})
+                        </h4>
+                        {emailForensics.attachments.length === 0 ? (
+                          <p className="text-slate-500 text-[11px]">No file attachments present inside .eml payload.</p>
+                        ) : (
+                          <ul className="space-y-1 max-h-36 overflow-y-auto font-mono text-[11px]">
+                            {emailForensics.attachments.map((att, idx) => (
+                              <li key={idx} className="p-1.5 rounded bg-slate-900 border border-slate-800 text-slate-300 flex justify-between gap-2">
+                                <span className="truncate">{att.filename || att.name || `attachment_${idx + 1}`}</span>
+                                <span className="text-slate-500 shrink-0">{att.content_type || att.size || ""}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Full Raw SMTP Headers & Body Excerpt */}
+                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                      <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-2">
+                        <h4 className="font-bold text-slate-200 flex items-center gap-2">
+                          <Code2 size={14} className="text-cyan-400" />
+                          Raw SMTP Headers ({Object.keys(emailForensics.headers || {}).length})
+                        </h4>
+                        <pre className="p-3 rounded-lg bg-slate-900 border border-slate-800 font-mono text-[11px] text-slate-300 max-h-56 overflow-auto whitespace-pre-wrap break-all">
+                          {Object.entries(emailForensics.headers || {})
+                            .map(([k, v]) => `${k}: ${v}`)
+                            .join("\n") || "No SMTP headers recorded."}
+                        </pre>
+                      </div>
+
+                      <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-2">
+                        <h4 className="font-bold text-slate-200 flex items-center gap-2">
+                          <FileText size={14} className="text-cyan-400" />
+                          Raw Body Excerpt
+                        </h4>
+                        <pre className="p-3 rounded-lg bg-slate-900 border border-slate-800 font-mono text-[11px] text-slate-300 max-h-56 overflow-auto whitespace-pre-wrap break-words">
+                          {emailForensics.body_excerpt || "(No text body)"}
+                        </pre>
+                      </div>
+                    </div>
+                  </>
+                )}
+              </CardContent>
+            </Card>
+          )}
         </div>
       )}
     </div>

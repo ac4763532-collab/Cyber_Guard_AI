@@ -292,16 +292,7 @@ def redetect_email_message(
     db: DBDep,
     current_user: CurrentActiveUser,
 ) -> dict[str, Any]:
-    workspace = _get_user_workspace(db, current_user)
-    ev = db.execute(
-        select(SecurityEvent).where(
-            SecurityEvent.id == event_id,
-            SecurityEvent.workspace_id == workspace.id,
-            SecurityEvent.category == EventCategory.EMAIL,
-        )
-    ).scalar_one_or_none()
-    if ev is None:
-        raise HTTPException(status_code=404, detail="Email record not found.")
+    ev, _, _ = _authorize_and_build_eml(event_id, db, current_user)
 
     raw = ev.raw_payload or {}
     norm = dict(ev.normalized_payload or {})
@@ -312,7 +303,7 @@ def redetect_email_message(
     urls = raw.get("urls") or norm.get("urls") or []
 
     agent = EmailAnalysisAgent(config={})
-    ctx = AgentContext(db=db, event=ev, source=None, workspace_id=workspace.id)
+    ctx = AgentContext(db=db, event=ev, source=None, workspace_id=ev.workspace_id)
     agent_result = agent.process(ctx)
 
     ml_eval = ml_engine.predict_email_phishing(

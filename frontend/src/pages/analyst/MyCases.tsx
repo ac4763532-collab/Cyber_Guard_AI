@@ -128,7 +128,15 @@ export default function MyCases() {
                 <div className="flex items-center gap-2">
                   <Button
                     size="sm"
+                    variant="outline"
                     onClick={() => navigate(`/analyst/cases/${c.id}`)}
+                    className="border-slate-700 text-slate-300 hover:bg-slate-800 text-xs"
+                  >
+                    Case Details
+                  </Button>
+                  <Button
+                    size="sm"
+                    onClick={() => navigate(`/analyst/ai-investigation?caseId=${c.id}`)}
                     className="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs"
                   >
                     Enter Investigation <ArrowRight size={14} className="ml-1" />

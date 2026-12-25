@@ -127,7 +127,7 @@ export default function CaseDetail() {
         >
           <ArrowLeft size={16} />
         </Button>
-        <div>
+        <div className="flex-1">
           <div className="flex items-center gap-3">
             <h1 className="text-xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
               {caseData.title}
@@ -138,6 +138,13 @@ export default function CaseDetail() {
             Case #{caseData.case_number} • Opened {formatDate(caseData.opened_at)}
           </p>
         </div>
+        <Button
+          size="sm"
+          onClick={() => navigate(`/analyst/ai-investigation?caseId=${id}`)}
+          className="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs shrink-0"
+        >
+          Enter Investigation
+        </Button>
       </div>
 
       {/* ── Main Split Pane ────────────────────────────────────────────── */}
