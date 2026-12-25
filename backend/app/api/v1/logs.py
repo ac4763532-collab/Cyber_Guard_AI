@@ -372,9 +372,24 @@ def _parse_evtx_bytes(raw_bytes: bytes, max_records: int = 150) -> list[dict[str
                     process_name = event_data.get("NewProcessName") or event_data.get("ProcessName")
                     command_line = event_data.get("CommandLine")
 
-                    sev = "INFO"
-                    if level_raw in ("1", "2") or event_id in ("4625", "4672", "4688", "4697", "4698", "4720", "1102"):
-                        sev = "HIGH" if event_id in ("4625", "4672", "1102", "4697", "4698") or level_raw in ("1", "2") else "MEDIUM"
+                    sev = "info"
+                    combined_evtx_text = " ".join(
+                        [str(event_id or ""), str(channel or ""), str(process_name or ""), str(command_line or ""), " ".join(event_data.values())]
+                    ).lower()
+                    high_kw = (
+                        "mimikatz", "lsass", "sekurlsa", "procdump", "vssadmin delete", "wevtutil cl",
+                        "-enc", "-encodedcommand", "frombase64string", "invoke-expression", "downloadstring",
+                        "powershell", "cmd.exe /c", "certutil", "mshta", "bitsadmin", "rundll32", "regsvr32",
+                        "net localgroup administrators", "schtasks /create", "sc create", "ransom", "beacon",
+                    )
+                    if (
+                        level_raw in ("1", "2")
+                        or event_id in ("4625", "4672", "1102", "4697", "4698", "4720", "4732", "7045", "8", "10")
+                        or any(k in combined_evtx_text for k in high_kw)
+                    ):
+                        sev = "critical" if (event_id in ("1102",) or any(k in combined_evtx_text for k in ("mimikatz", "sekurlsa", "vssadmin delete", "wevtutil cl", "ransom"))) else "high"
+                    elif level_raw == "3" or event_id in ("4648", "4688", "4104", "4699", "4702", "1", "3", "11", "12", "13"):
+                        sev = "medium"
 
                     summary_parts = [f"EventID={event_id or 'unknown'}"]
                     if channel:
@@ -536,7 +551,12 @@ async def upload_logs(
             "manual_log_entry"
         ))
         outcome = str(entry.get("outcome") or ("failure" if "fail" in msg_lower or "denied" in msg_lower or "error" in msg_lower else "success"))
-        severity_str = str(entry.get("severity") or ("HIGH" if "critical" in msg_lower or "sudo" in msg_lower else "MEDIUM" if "fail" in msg_lower or "error" in msg_lower else "INFO")).upper()
+        severity_str = str(entry.get("severity") or (
+            "critical" if any(k in msg_lower for k in ["critical", "mimikatz", "lsass", "vssadmin delete", "wevtutil cl", "ransom"]) else
+            "high" if any(k in msg_lower for k in ["sudo", "powershell", "-enc", "4625", "4672", "1102", "4697", "7045", "failed password", "invalid user", "certutil", "mshta", "privilege"]) else
+            "medium" if any(k in msg_lower for k in ["fail", "error", "denied", "warning", "4688", "4104"]) else
+            "info"
+        )).strip().lower()
         try:
             severity = EventSeverity(severity_str)
         except Exception:
@@ -566,6 +586,13 @@ async def upload_logs(
     db.add_all(events)
     db.flush()
 
+    sev_rank = {
+        EventSeverity.INFO: 0,
+        EventSeverity.LOW: 1,
+        EventSeverity.MEDIUM: 2,
+        EventSeverity.HIGH: 3,
+        EventSeverity.CRITICAL: 4,
+    }
     for event in events:
         ctx = AgentContext(db=db, event=event, source=None, workspace_id=workspace.id)
         res = agent.process(ctx)
@@ -574,6 +601,8 @@ async def upload_logs(
             for f in res.findings:
                 f.workspace_id = workspace.id
                 db.add(f)
+                if sev_rank.get(f.severity, 0) > sev_rank.get(event.severity, 0):
+                    event.severity = f.severity
 
     ingested = len(events)
     db.commit()

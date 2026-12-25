@@ -45,3 +45,13 @@ def test_upload_zipped_csv_logs_endpoint(client, db_session):
     )
     assert resp.status_code == 201, f"Unexpected {resp.status_code}: {resp.text}"
     assert resp.json()["ingested"] == 1
+
+    # Verify dangerous log entry is persisted with high severity (not downgraded to info)
+    summary_resp = client.get(
+        "/api/v1/logs/events",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert summary_resp.status_code == 200
+    events = summary_resp.json()
+    assert len(events) >= 1
+    assert events[0]["severity"] in ("high", "critical")
