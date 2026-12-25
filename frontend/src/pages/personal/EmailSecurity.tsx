@@ -200,16 +200,14 @@ export default function EmailSecurity() {
     formData.append("file", file);
 
     try {
-      const { data } = await api.post("/email/uploads", formData, {
-        headers: { "Content-Type": "multipart/form-data" },
-      });
+      const { data } = await api.post("/email/uploads", formData);
       toast.success(`EML analyzed: Verdict is ${data.verdict.toUpperCase()} (Score: ${data.score}%)`);
       refetch();
       if (data?.analysis_id) {
         navigate(`/personal/email/${data.analysis_id}`);
       }
     } catch (err: any) {
-      toast.error(err.response?.data?.detail || "Failed to parse EML file. Ensure it is a valid RFC 822 formatted email.");
+      toast.error(err?.message || err?.response?.data?.detail || "Failed to parse EML file. Ensure it is a valid RFC 822 formatted email.");
     } finally {
       setIsUploading(false);
       e.target.value = "";

@@ -425,9 +425,7 @@ export default function NetworkSecurity() {
                 const formData = new FormData();
                 if (uploadFile) formData.append("file", uploadFile);
                 if (rawFlowsText.trim()) formData.append("raw_flows", rawFlowsText.trim());
-                const { data: res } = await api.post("/network/upload", formData, {
-                  headers: { "Content-Type": "multipart/form-data" },
-                });
+                const { data: res } = await api.post("/network/upload", formData);
                 toast.success(res?.message || "Network data uploaded and analyzed!");
                 setShowUploadModal(false);
                 setUploadFile(null);

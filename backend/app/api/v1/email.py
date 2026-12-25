@@ -152,7 +152,8 @@ async def upload_eml(
     current_user: CurrentActiveUser,
     file: UploadFile = File(...),
 ) -> dict[str, Any]:
-    if not file.filename or not (file.filename.endswith(".eml") or file.filename.endswith(".msg") or file.content_type in ["message/rfc822", "application/octet-stream"]):
+    fname_lower = (file.filename or "").lower()
+    if not fname_lower or not (fname_lower.endswith(".eml") or fname_lower.endswith(".msg") or file.content_type in ["message/rfc822", "application/octet-stream"]):
         raise HTTPException(
             status_code=400,
             detail="Invalid file format. Please upload a valid RFC 822 .eml file.",
@@ -224,7 +225,18 @@ async def upload_eml(
             f.primary_event_id = event.id
             db.add(f)
 
-        max_sev = max((f.severity for f in agent_result.findings), default=EventSeverity.LOW)
+        sev_rank = {
+            EventSeverity.INFO: 0,
+            EventSeverity.LOW: 1,
+            EventSeverity.MEDIUM: 2,
+            EventSeverity.HIGH: 3,
+            EventSeverity.CRITICAL: 4,
+        }
+        max_sev = max(
+            (f.severity for f in agent_result.findings),
+            key=lambda s: sev_rank.get(s, 0),
+            default=EventSeverity.LOW,
+        )
         if score >= 75 or max_sev in [EventSeverity.HIGH, EventSeverity.CRITICAL]:
             verdict = "phishing"
             score = max(score, 88)
@@ -1001,7 +1013,18 @@ async def _sync_messages_from_gmail(
                     f.primary_event_id = event.id
                     db.add(f)
 
-                max_sev = max((f.severity for f in agent_result.findings), default=EventSeverity.LOW)
+                sev_rank = {
+                    EventSeverity.INFO: 0,
+                    EventSeverity.LOW: 1,
+                    EventSeverity.MEDIUM: 2,
+                    EventSeverity.HIGH: 3,
+                    EventSeverity.CRITICAL: 4,
+                }
+                max_sev = max(
+                    (f.severity for f in agent_result.findings),
+                    key=lambda s: sev_rank.get(s, 0),
+                    default=EventSeverity.LOW,
+                )
                 ml_score = ml_eval.get("risk_score", 0)
                 if ml_score >= 75 or max_sev in [EventSeverity.HIGH, EventSeverity.CRITICAL]:
                     event.severity = EventSeverity.HIGH if max_sev != EventSeverity.CRITICAL else max_sev

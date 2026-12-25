@@ -556,9 +556,7 @@ export default function LogMonitoring() {
                 const formData = new FormData();
                 if (uploadFile) formData.append("file", uploadFile);
                 if (rawLogsText.trim()) formData.append("raw_logs", rawLogsText.trim());
-                const { data: res } = await api.post("/logs/upload", formData, {
-                  headers: { "Content-Type": "multipart/form-data" },
-                });
+                const { data: res } = await api.post("/logs/upload", formData);
                 toast.success(res?.message || "Logs uploaded and analyzed!");
                 setShowUploadModal(false);
                 setUploadFile(null);
