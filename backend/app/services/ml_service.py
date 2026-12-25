@@ -302,7 +302,11 @@ class MLSecurityEngine:
         suspicious_keywords = [
             "urgent", "suspended", "verify", "password", "invoice", "direct deposit",
             "wire transfer", "social security", "gift card", "crypto", "immediate action",
-            "unauthorized", "confirm your account", "lockout", "compromised"
+            "unauthorized", "confirm your account", "lockout", "compromised",
+            "action required", "temporarily restricted", "unusual activity", "confirm your",
+            "login details", "bank details", "payroll", "salary", "redelivery",
+            "delivery attempt", "small fee", "password expiration", "expire today",
+            "keep access", "claim", "refund", "reset your", "mfa",
         ]
         text_lower = combined_text.lower()
         matched_kw = [kw for kw in suspicious_keywords if kw in text_lower]
@@ -331,7 +335,10 @@ class MLSecurityEngine:
             ml_phishing_prob = min(heuristic_score / 100.0, 0.95)
 
         # Calibrate overall risk score (0-100) combining ML probability & heuristic weight
-        raw_score = (ml_phishing_prob * 65.0) + min(heuristic_score, 35.0)
+        raw_score = max(
+            ml_phishing_prob * 85.0,
+            (ml_phishing_prob * 65.0) + min(heuristic_score, 35.0),
+        )
         final_risk_score = int(min(max(raw_score, 0), 100))
 
         if final_risk_score >= 75:
@@ -341,7 +348,10 @@ class MLSecurityEngine:
         else:
             verdict = "clean"
 
-        confidence = round(float(ml_phishing_prob if verdict == "phishing" else (1.0 - ml_phishing_prob)), 3)
+        confidence = round(
+            float(ml_phishing_prob if verdict in ("phishing", "suspicious") else (1.0 - ml_phishing_prob)),
+            3,
+        )
         confidence = max(confidence, 0.65)
 
         return {
