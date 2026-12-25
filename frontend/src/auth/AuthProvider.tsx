@@ -92,17 +92,26 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     // Wipe previous cached session queries to prevent cross-account leakage
     queryClient.clear();
 
-    // 1. Get tokens (passing target_role if specified)
-    const { data: tokens } = await api.post<TokenResponse>("/auth/login", {
-      email,
-      password,
-      ...(targetRole ? { target_role: targetRole } : {}),
-    });
+    // 1. Get tokens (passing target_role if specified; allow up to 60s for cold starts)
+    const { data: tokens } = await api.post<TokenResponse>(
+      "/auth/login",
+      {
+        email,
+        password,
+        ...(targetRole ? { target_role: targetRole } : {}),
+      },
+      { timeout: 60_000 }
+    );
 
-    // 2. Persist tokens to localStorage
+    // 2. Persist tokens
     tokenStore.set(tokens.access_token, tokens.refresh_token);
 
-    // 3. Fetch the full user profile
+    // 3. Use embedded user profile when available to avoid an extra /auth/me round-trip
+    if (tokens.user) {
+      setUser(tokens.user);
+      return tokens.user;
+    }
+
     const { data: userProfile } = await api.get<User>("/auth/me");
     setUser(userProfile);
     return userProfile;
@@ -125,17 +134,26 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const register = async (email: string, password: string, fullName?: string, role?: string) => {
     queryClient.clear();
     // 1. Create account + get tokens
-    const { data: tokens } = await api.post<TokenResponse>("/auth/register", {
-      email,
-      password,
-      full_name: fullName,
-      role: role || "individual",
-    });
+    const { data: tokens } = await api.post<TokenResponse>(
+      "/auth/register",
+      {
+        email,
+        password,
+        full_name: fullName,
+        role: role || "individual",
+      },
+      { timeout: 60_000 }
+    );
 
     // 2. Persist tokens
     tokenStore.set(tokens.access_token, tokens.refresh_token);
 
-    // 3. Fetch profile
+    // 3. Use embedded user profile when available
+    if (tokens.user) {
+      setUser(tokens.user);
+      return tokens.user;
+    }
+
     const { data: userProfile } = await api.get<User>("/auth/me");
     setUser(userProfile);
     return userProfile;

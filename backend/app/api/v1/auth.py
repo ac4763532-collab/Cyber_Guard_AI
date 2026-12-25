@@ -491,6 +491,7 @@ def register(
         user_id=user.id,
         extra_claims={"role": user.role, "public_user_id": user.public_user_id},
     )
+    tokens.user = UserRead.model_validate(user)
     db.commit()
 
     # Clean up verification entry
@@ -583,6 +584,7 @@ def login(
         user_id=user.id,
         extra_claims={"role": user.role, "public_user_id": user.public_user_id},
     )
+    tokens.user = UserRead.model_validate(user)
     db.commit()
 
     logger.info(

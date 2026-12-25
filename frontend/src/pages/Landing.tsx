@@ -8,7 +8,9 @@
  * - Zero raw route path text in UI
  */
 
+import { useEffect } from "react";
 import { useNavigate } from "react-router-dom";
+import { warmUpBackend } from "@/lib/api";
 import {
   Shield,
   ShieldCheck,
@@ -33,6 +35,10 @@ import { SEO } from "@/components/common/SEO";
 
 export default function Landing() {
   const navigate = useNavigate();
+
+  useEffect(() => {
+    warmUpBackend();
+  }, []);
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 flex flex-col font-sans transition-colors">

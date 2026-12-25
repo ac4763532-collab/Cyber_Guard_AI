@@ -53,7 +53,7 @@ Usage
 from __future__ import annotations
 
 import uuid
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import EmailStr, Field, field_validator
 
@@ -299,6 +299,11 @@ class TokenResponse(CyberGuardBaseSchema):
         ...,
         ge=1,
         description="Access token lifetime in seconds.",
+    )
+
+    user: Any | None = Field(
+        default=None,
+        description="Optional authenticated user profile to avoid an extra /auth/me round-trip.",
     )
 
 

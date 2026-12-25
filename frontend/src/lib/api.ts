@@ -271,3 +271,23 @@ function normalizeError(error: AxiosError): Error {
   // Network errors, timeouts, etc.
   return new Error(error.message || "An unexpected error occurred");
 }
+
+let lastWarmupAt = 0;
+
+/**
+ * Silently pings /health in the background so cold cloud instances (e.g. Render)
+ * and Neon PostgreSQL wake up before the user clicks Sign In.
+ */
+export function warmUpBackend() {
+  const now = Date.now();
+  if (now - lastWarmupAt < 120_000) return;
+  lastWarmupAt = now;
+
+  const base = (import.meta.env.VITE_API_URL || "/api/v1").replace(/\/api\/v1\/?$/, "");
+  const healthUrl = `${base}/health`;
+  try {
+    fetch(healthUrl, { method: "GET", keepalive: true }).catch(() => {});
+  } catch {
+    // Best-effort warmup only
+  }
+}

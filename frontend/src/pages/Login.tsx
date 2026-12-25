@@ -10,7 +10,7 @@
  *   - Full dark mode support
  */
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import * as z from "zod";
@@ -30,7 +30,7 @@ import {
 import { toast } from "sonner";
 
 import { useAuth } from "@/auth/AuthProvider";
-import { api } from "@/lib/api";
+import { api, warmUpBackend } from "@/lib/api";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { cn } from "@/lib/utils";
@@ -126,6 +126,21 @@ export default function Login() {
   const navigate = useNavigate();
   const location = useLocation();
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [slowNotice, setSlowNotice] = useState(false);
+
+  // Wake up backend server while user enters credentials
+  useEffect(() => {
+    warmUpBackend();
+  }, []);
+
+  useEffect(() => {
+    if (!isSubmitting) {
+      setSlowNotice(false);
+      return;
+    }
+    const timer = setTimeout(() => setSlowNotice(true), 3000);
+    return () => clearTimeout(timer);
+  }, [isSubmitting]);
 
   // Parse portal from URL parameters if passed (e.g. /login?portal=analyst)
   const searchParams = new URLSearchParams(location.search);
@@ -400,7 +415,9 @@ export default function Login() {
               size="lg"
               isLoading={isSubmitting}
             >
-              {currentPortal.buttonText}
+              {isSubmitting
+                ? (slowNotice ? "Waking security server, please wait..." : "Signing in...")
+                : currentPortal.buttonText}
             </Button>
           </form>
 
