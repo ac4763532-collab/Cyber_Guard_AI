@@ -543,9 +543,13 @@ def save_eml_to_case(
         tags=["eml", "phishing-review"],
         metadata={"sender": from_addr, "recipient": to_addr, "subject": subject_header},
     )
-    storage_path = evidence.get_storage_path()
-    storage_path.parent.mkdir(parents=True, exist_ok=True)
-    storage_path.write_bytes(eml_bytes)
+    try:
+        storage_path = evidence.get_storage_path()
+        storage_path.parent.mkdir(parents=True, exist_ok=True)
+        storage_path.write_bytes(eml_bytes)
+    except OSError as disk_err:
+        logger.warning("Could not write EML file to disk (%s); persisting DB record only.", disk_err)
+
     db.add(evidence)
     db.commit()
 
