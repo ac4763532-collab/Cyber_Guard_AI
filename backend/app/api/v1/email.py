@@ -18,7 +18,7 @@ from typing import Any, List, Optional
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, status
 from fastapi.responses import RedirectResponse
 from sqlalchemy.orm.attributes import flag_modified
-from app.models.enums import AlertStatus, EventCategory, EventSeverity, SourceStatus, SourceType
+from app.models.enums import AlertStatus, EventCategory, EventSeverity, FindingCategory, SourceStatus, SourceType
 from app.models.source import SecuritySource
 from app.schemas.source import SecuritySourceCreate
 from app.services import source_service, workspace_service
@@ -253,7 +253,7 @@ async def upload_eml(
                 severity=event.severity,
                 status=AlertStatus.NEW,
                 alert_type="security",
-                category=EventCategory.EMAIL,
+                category=FindingCategory.PHISHING,
                 fingerprint=hashlib.sha256(f"alert-{event.id}".encode("utf-8")).hexdigest(),
             )
             db.add(alert)
@@ -364,7 +364,7 @@ def redetect_email_message(
                         severity=ev.severity,
                         status=AlertStatus.NEW,
                         alert_type="security",
-                        category=EventCategory.EMAIL,
+                        category=FindingCategory.PHISHING,
                         fingerprint=alert_fp,
                     )
                 )
@@ -698,7 +698,7 @@ def _ingest_sample_inbox_if_empty(
                 severity=EventSeverity.HIGH,
                 status=AlertStatus.NEW,
                 alert_type="security",
-                category=EventCategory.EMAIL,
+                category=FindingCategory.PHISHING,
                 fingerprint=hashlib.sha256(f"alert-sample-{ev.id}".encode("utf-8")).hexdigest(),
             )
             db.add(alert)
@@ -1179,7 +1179,7 @@ async def _sync_messages_from_gmail(
                         severity=event.severity,
                         status=AlertStatus.NEW,
                         alert_type="security",
-                        category=EventCategory.EMAIL,
+                        category=FindingCategory.PHISHING,
                         fingerprint=hashlib.sha256(f"alert-{event.id}".encode("utf-8")).hexdigest(),
                     )
                     db.add(alert)
