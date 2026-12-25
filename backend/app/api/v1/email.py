@@ -389,12 +389,11 @@ def redetect_email_message(
     }
 
 
-@router.get("/messages/{event_id}/download", summary="Download an analyzed email as a .eml file")
-def download_eml_file(
+def _authorize_and_build_eml(
     event_id: uuid.UUID,
-    db: DBDep,
-    current_user: CurrentActiveUser,
-):
+    db: Session,
+    current_user: User,
+) -> tuple[SecurityEvent, bytes, str]:
     from app.models.direct_message import DirectMessage
 
     ev = db.execute(
@@ -426,7 +425,7 @@ def download_eml_file(
         is_shared_via_dm = shared_msg is not None
 
     if not (is_owner or is_admin or is_shared_via_dm):
-        raise HTTPException(status_code=403, detail="Not authorized to download this .eml file.")
+        raise HTTPException(status_code=403, detail="Not authorized to access this .eml file.")
 
     raw = ev.raw_payload or {}
     norm = ev.normalized_payload or {}
@@ -449,11 +448,115 @@ def download_eml_file(
         msg.add_alternative(body_html, subtype="html")
 
     short_id = str(ev.id).split("-")[0]
+    return ev, msg.as_bytes(), f"email_{short_id}.eml"
+
+
+@router.get("/messages/{event_id}/download", summary="Download an analyzed email as a .eml file")
+def download_eml_file(
+    event_id: uuid.UUID,
+    db: DBDep,
+    current_user: CurrentActiveUser,
+):
+    _, eml_bytes, filename = _authorize_and_build_eml(event_id, db, current_user)
     return Response(
-        content=msg.as_bytes(),
+        content=eml_bytes,
         media_type="message/rfc822",
-        headers={"Content-Disposition": f'attachment; filename="email_{short_id}.eml"'},
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+@router.post("/messages/{event_id}/save-to-case", status_code=status.HTTP_201_CREATED, summary="Save shared .eml and sender details to Analyst My Cases")
+def save_eml_to_case(
+    event_id: uuid.UUID,
+    db: DBDep,
+    current_user: CurrentActiveUser,
+) -> dict[str, Any]:
+    from app.models.analyst import AnalystProfile
+    from app.models.enums import CasePriority, EvidenceType
+    from app.models.evidence import SecurityEvidence
+    from app.schemas.case import CaseCreate
+    from app.services import case_service
+
+    ev, eml_bytes, filename = _authorize_and_build_eml(event_id, db, current_user)
+    analyst_ws = _get_user_workspace(db, current_user)
+
+    raw = ev.raw_payload or {}
+    norm = ev.normalized_payload or {}
+    headers = raw.get("headers", {}) or norm.get("headers", {})
+    from_addr = ev.email_address or headers.get("From", "unknown@unknown.com")
+    to_addr = headers.get("To", ev.username or "unknown")
+    subject_header = norm.get("subject") or headers.get("Subject", "(No Subject)")
+    ml_eval = norm.get("ml_evaluation") or {}
+    score = float(ml_eval.get("risk_score", 0.0))
+    sha256_hex = hashlib.sha256(eml_bytes).hexdigest()
+
+    analyst_profile = db.execute(
+        select(AnalystProfile).where(AnalystProfile.user_id == current_user.id)
+    ).scalar_one_or_none()
+
+    case_priority = CasePriority.HIGH if score >= 70.0 or ev.severity in (EventSeverity.HIGH, EventSeverity.CRITICAL) else CasePriority.MEDIUM
+    case_dto = CaseCreate(
+        title=f"{subject_header[:55]} (From: {from_addr[:45]})",
+        description=(
+            f"Email Sender: {from_addr}\n"
+            f"Recipient: {to_addr}\n"
+            f"Subject: {subject_header}\n"
+            f"Threat Score: {score:.1f}/100\n"
+            f"Attached EML: {filename}\n"
+            f"SHA-256: {sha256_hex}"
+        ),
+        priority=case_priority,
+        severity=ev.severity if ev.severity != EventSeverity.INFO else EventSeverity.MEDIUM,
+        category=FindingCategory.PHISHING,
+        assigned_to_id=current_user.id if analyst_profile is not None else None,
+        tags=["email-evidence", "eml"],
+        context={
+            "email_event_id": str(ev.id),
+            "email_sender": from_addr,
+            "email_recipient": to_addr,
+            "email_subject": subject_header,
+            "eml_filename": filename,
+            "sha256": sha256_hex,
+            "risk_score": score,
+        },
+    )
+
+    sec_case = case_service.create_case(
+        db,
+        workspace=analyst_ws,
+        creator=current_user,
+        payload=case_dto,
+    )
+
+    evidence = SecurityEvidence.build(
+        workspace_id=analyst_ws.id,
+        case_id=sec_case.id,
+        original_filename=filename,
+        stored_filename=filename,
+        content_hash=sha256_hex,
+        file_size_bytes=len(eml_bytes),
+        evidence_type=EvidenceType.FILE,
+        uploaded_by_id=current_user.id,
+        description=f"Shared .eml evidence from sender {from_addr} (Subject: {subject_header})",
+        mime_type="message/rfc822",
+        event_ids=[str(ev.id)],
+        tags=["eml", "phishing-review"],
+        metadata={"sender": from_addr, "recipient": to_addr, "subject": subject_header},
+    )
+    storage_path = evidence.get_storage_path()
+    storage_path.parent.mkdir(parents=True, exist_ok=True)
+    storage_path.write_bytes(eml_bytes)
+    db.add(evidence)
+    db.commit()
+
+    return {
+        "case_id": str(sec_case.id),
+        "case_number": sec_case.case_number,
+        "evidence_id": str(evidence.id),
+        "filename": filename,
+        "sender": from_addr,
+        "subject": subject_header,
+    }
 
 
 @router.get("/messages", response_model=List[EmailListItem], summary="List all analyzed emails")

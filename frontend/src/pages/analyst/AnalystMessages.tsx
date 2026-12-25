@@ -9,6 +9,7 @@
  */
 
 import { useState, useEffect, useRef } from "react";
+import { useNavigate } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { 
   MessageSquare, 
@@ -59,7 +60,9 @@ interface MessageItem {
 
 export default function AnalystMessages() {
   const { user } = useAuth();
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const [savingEmlId, setSavingEmlId] = useState<string | null>(null);
   const [selectedSlug, setSelectedSlug] = useState<string>("");
   const [targetInput, setTargetInput] = useState<string>("");
   const [input, setInput] = useState("");
@@ -119,6 +122,22 @@ export default function AnalystMessages() {
     }
   };
 
+  const handleSaveToCase = async (emlId: string) => {
+    setSavingEmlId(emlId);
+    try {
+      const { data } = await api.post<{ case_id: string; case_number: string; sender: string }>(
+        `/email/messages/${emlId}/save-to-case`
+      );
+      toast.success(`Saved .eml & sender (${data.sender}) to Case ${data.case_number}`);
+      queryClient.invalidateQueries({ queryKey: ["analyst-my-cases"] });
+      navigate(`/analyst/cases/${data.case_id}`);
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to save .eml to My Cases.");
+    } finally {
+      setSavingEmlId(null);
+    }
+  };
+
   const renderMessageContent = (body: string, outgoing: boolean) => {
     const tagMatch = body.match(/\[EML_FILE:([0-9a-fA-F-]+)\|([^\]]*)\]/);
     const legacyMatch = body.match(/evidence item ([0-9a-fA-F]{8}-[0-9a-fA-F-]{27})/i);
@@ -129,7 +148,7 @@ export default function AnalystMessages() {
       <div className="space-y-2">
         {cleanText && <p className="whitespace-pre-wrap break-words">{cleanText}</p>}
         {emlId && (
-          <div className={`p-2.5 rounded-xl border flex items-center justify-between gap-3 ${
+          <div className={`p-2.5 rounded-xl border space-y-2 ${
             outgoing
               ? "bg-slate-950/20 border-slate-950/20"
               : "bg-slate-100 dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100"
@@ -141,13 +160,23 @@ export default function AnalystMessages() {
                 <p className="text-[10px] opacity-80 truncate">{emlSubject || "Client email evidence"}</p>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={() => handleDownloadEml(emlId)}
-              className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-bold bg-emerald-500 text-slate-950 hover:bg-emerald-400 transition"
-            >
-              <Download size={11} /> Download .eml
-            </button>
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={() => handleDownloadEml(emlId)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-bold bg-emerald-500 text-slate-950 hover:bg-emerald-400 transition"
+              >
+                <Download size={11} /> Download .eml
+              </button>
+              <button
+                type="button"
+                disabled={savingEmlId === emlId}
+                onClick={() => handleSaveToCase(emlId)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-bold bg-cyan-500 text-slate-950 hover:bg-cyan-400 transition disabled:opacity-60"
+              >
+                <Briefcase size={11} /> {savingEmlId === emlId ? "Saving..." : "Save to My Cases"}
+              </button>
+            </div>
           </div>
         )}
       </div>

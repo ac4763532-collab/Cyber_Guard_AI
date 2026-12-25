@@ -21,7 +21,8 @@ interface CaseItem {
   case_number: string;
   title: string;
   status: string;
-  severity: string;
+  priority?: string;
+  severity?: string;
   assigned_to_user_id: string | null;
   created_at: string;
 }
@@ -47,7 +48,7 @@ export default function MyCases() {
       c.case_number.toLowerCase().includes(term) ||
       c.title.toLowerCase().includes(term) ||
       c.status.toLowerCase().includes(term) ||
-      c.severity.toLowerCase().includes(term)
+      (c.severity || c.priority || "").toLowerCase().includes(term)
     );
   });
 
@@ -108,11 +109,11 @@ export default function MyCases() {
                   <div className="flex items-center gap-2">
                     <span className="font-mono text-xs font-bold text-cyan-400">{c.case_number}</span>
                     <span className={`text-[10px] font-bold px-2 py-0.5 rounded uppercase border ${
-                      c.severity === "critical" || c.severity === "urgent"
+                      (c.severity || c.priority) === "critical" || (c.severity || c.priority) === "urgent" || (c.severity || c.priority) === "high"
                         ? "bg-rose-500/20 text-rose-400 border-rose-500/30" 
                         : "bg-amber-500/20 text-amber-400 border-amber-500/30"
                     }`}>
-                      {c.severity} Priority
+                      {(c.severity || c.priority || "medium")} Priority
                     </span>
                     <span className="text-[10px] uppercase font-bold px-2 py-0.5 rounded bg-cyan-500/10 text-cyan-300 border border-cyan-500/20">
                       {c.status}
