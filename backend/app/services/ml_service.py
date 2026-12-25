@@ -307,6 +307,11 @@ class MLSecurityEngine:
             "login details", "bank details", "payroll", "salary", "redelivery",
             "delivery attempt", "small fee", "password expiration", "expire today",
             "keep access", "claim", "refund", "reset your", "mfa",
+            "confidential document", "document is waiting", "sign in at", "shared with you",
+            "processing charge", "processing fee", "identity documents", "immediate employment",
+            "shortlisted", "will be disabled", "account will be", "policy issue",
+            "appeal within", "12 hours", "24 hours", "48 hours", "tax refund",
+            "unclaimed", "wallet", "seed phrase", "airdrop",
         ]
         text_lower = combined_text.lower()
         matched_kw = [kw for kw in suspicious_keywords if kw in text_lower]

@@ -285,6 +285,113 @@ async def upload_eml(
     }
 
 
+@router.post("/messages/{event_id}/redetect", summary="Re-run AI & ML detection on a stored email")
+def redetect_email_message(
+    event_id: uuid.UUID,
+    db: DBDep,
+    current_user: CurrentActiveUser,
+) -> dict[str, Any]:
+    workspace = _get_user_workspace(db, current_user)
+    ev = db.execute(
+        select(SecurityEvent).where(
+            SecurityEvent.id == event_id,
+            SecurityEvent.workspace_id == workspace.id,
+            SecurityEvent.category == EventCategory.EMAIL,
+        )
+    ).scalar_one_or_none()
+    if ev is None:
+        raise HTTPException(status_code=404, detail="Email record not found.")
+
+    raw = ev.raw_payload or {}
+    norm = dict(ev.normalized_payload or {})
+    headers = raw.get("headers") or norm.get("headers") or {}
+    subject_header = norm.get("subject") or headers.get("Subject") or "(No Subject)"
+    from_addr = ev.email_address or norm.get("sender") or headers.get("From") or "unknown"
+    body_text = raw.get("body_text") or raw.get("body") or norm.get("snippet") or ""
+    urls = raw.get("urls") or norm.get("urls") or []
+
+    agent = EmailAnalysisAgent(config={})
+    ctx = AgentContext(db=db, event=ev, source=None, workspace_id=workspace.id)
+    agent_result = agent.process(ctx)
+
+    ml_eval = ml_engine.predict_email_phishing(
+        subject=subject_header,
+        body_text=body_text,
+        sender=from_addr,
+        urls=urls,
+    )
+    score = ml_eval.get("risk_score", 0)
+    ml_verdict = ml_eval.get("verdict", "benign")
+
+    existing_findings = db.execute(
+        select(func.count(AgentFinding.id)).where(AgentFinding.primary_event_id == ev.id)
+    ).scalar() or 0
+
+    if agent_result.findings or ml_verdict == "phishing" or score >= 60:
+        if existing_findings == 0:
+            for f in agent_result.findings:
+                f.workspace_id = workspace.id
+                f.primary_event_id = ev.id
+                db.add(f)
+
+        sev_rank = {
+            EventSeverity.INFO: 0,
+            EventSeverity.LOW: 1,
+            EventSeverity.MEDIUM: 2,
+            EventSeverity.HIGH: 3,
+            EventSeverity.CRITICAL: 4,
+        }
+        max_sev = max(
+            (f.severity for f in agent_result.findings),
+            key=lambda s: sev_rank.get(s, 0),
+            default=EventSeverity.LOW,
+        )
+        if score >= 75 or max_sev in [EventSeverity.HIGH, EventSeverity.CRITICAL]:
+            verdict = "phishing"
+            score = max(score, 85)
+            ev.severity = EventSeverity.HIGH if max_sev != EventSeverity.CRITICAL else max_sev
+            alert_fp = hashlib.sha256(f"alert-{ev.id}".encode("utf-8")).hexdigest()
+            existing_alert = db.execute(
+                select(SecurityAlert).where(SecurityAlert.fingerprint == alert_fp)
+            ).scalar_one_or_none()
+            if existing_alert is None:
+                db.add(
+                    SecurityAlert(
+                        workspace_id=workspace.id,
+                        title=f"Phishing Email Detected: {subject_header[:60]}",
+                        description=f"Automated email defense flagged email from {from_addr}. ML confidence: {ml_eval.get('confidence', 0):.1%}.",
+                        severity=ev.severity,
+                        status=AlertStatus.NEW,
+                        alert_type="security",
+                        category=EventCategory.EMAIL,
+                        fingerprint=alert_fp,
+                    )
+                )
+        else:
+            verdict = "suspicious"
+            score = max(score, 55)
+            ev.severity = EventSeverity.MEDIUM
+    elif ml_verdict == "suspicious" or score >= 40:
+        verdict = "suspicious"
+        ev.severity = EventSeverity.MEDIUM
+    else:
+        verdict = "clean"
+        score = min(score, 15)
+        ev.severity = EventSeverity.INFO
+
+    norm["ml_evaluation"] = ml_eval
+    ev.normalized_payload = norm
+    flag_modified(ev, "normalized_payload")
+    db.commit()
+
+    return {
+        "analysis_id": str(ev.id),
+        "verdict": verdict,
+        "score": score,
+        "ml_evaluation": ml_eval,
+    }
+
+
 @router.get("/messages", response_model=List[EmailListItem], summary="List all analyzed emails")
 def list_email_messages(
     db: DBDep,
@@ -311,21 +418,24 @@ def list_email_messages(
             select(func.count(AgentFinding.id)).where(AgentFinding.primary_event_id == ev.id)
         ).scalar() or 0
 
+        norm = ev.normalized_payload or {}
+        raw = ev.raw_payload or {}
+        ml_eval = norm.get("ml_evaluation") or {}
+
         verdict = "clean"
         score = 5
         status_str = "verified"
 
-        if ev.severity in [EventSeverity.HIGH, EventSeverity.CRITICAL]:
+        if ev.severity in [EventSeverity.HIGH, EventSeverity.CRITICAL] or ml_eval.get("verdict") == "phishing":
             verdict = "phishing"
-            score = 94
+            score = max(int(ml_eval.get("risk_score", 94)), 75)
             status_str = "flagged"
-        elif ev.severity == EventSeverity.MEDIUM or findings_count > 0:
+        elif ev.severity == EventSeverity.MEDIUM or findings_count > 0 or ml_eval.get("verdict") == "suspicious":
             verdict = "suspicious"
-            score = 68
-            status_str = "analyzing"
-
-        norm = ev.normalized_payload or {}
-        raw = ev.raw_payload or {}
+            score = max(int(ml_eval.get("risk_score", 68)), 40)
+            status_str = "flagged"
+        elif isinstance(ml_eval.get("risk_score"), (int, float)):
+            score = int(ml_eval["risk_score"])
         subject = norm.get("subject", "(No Subject)")
         sender = ev.email_address or ev.username or "unknown"
         headers_dict = raw.get("headers", {}) or norm.get("headers", {})

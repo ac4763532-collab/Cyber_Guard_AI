@@ -214,16 +214,23 @@ export default function EmailSecurity() {
     }
   };
 
-  const handleReDetectEmail = (item: EmailItem) => {
+  const handleReDetectEmail = async (item: EmailItem) => {
     setReDetectingId(item.id);
-    setTimeout(() => {
-      setReDetectingId(null);
-      if (item.verdict === "phishing") {
-        toast.error(`CyberGuard AI Re-scan: Phishing threat re-confirmed for "${item.subject.slice(0, 32)}..."!`);
+    try {
+      const { data } = await api.post<{ verdict: string; score: number }>(`/email/messages/${item.id}/redetect`);
+      await refetch();
+      if (data.verdict === "phishing") {
+        toast.error(`CyberGuard AI Re-scan: Phishing threat detected (${data.score}%) for "${item.subject.slice(0, 32)}..."!`);
+      } else if (data.verdict === "suspicious") {
+        toast.warning(`CyberGuard AI Re-scan: Suspicious indicators flagged (${data.score}%) for "${item.subject.slice(0, 32)}...".`);
       } else {
-        toast.success(`CyberGuard AI Re-scan: Verified Safe & Clean for "${item.subject.slice(0, 32)}...".`);
+        toast.success(`CyberGuard AI Re-scan: Verified Safe & Clean (${data.score}%) for "${item.subject.slice(0, 32)}...".`);
       }
-    }, 900);
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to re-detect email.");
+    } finally {
+      setReDetectingId(null);
+    }
   };
 
   const phishingCount = emails.filter((e) => e.verdict === "phishing").length;
