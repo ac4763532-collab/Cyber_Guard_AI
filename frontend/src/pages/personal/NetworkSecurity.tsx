@@ -7,6 +7,7 @@
  */
 
 import { useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { 
   Wifi, 
@@ -96,6 +97,7 @@ function formatBytesFriendly(bytes?: number): string {
 }
 
 export default function NetworkSecurity() {
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [reDetectingFlowId, setReDetectingFlowId] = useState<string | null>(null);
   const [selectedFlowReport, setSelectedFlowReport] = useState<FlowRecord | null>(null);
@@ -611,7 +613,17 @@ export default function NetworkSecurity() {
                   </dl>
                 </details>
 
-                <div className="flex justify-end">
+                <div className="flex justify-between items-center gap-2 pt-1">
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      setSelectedFlowReport(null);
+                      navigate(`/personal/messages?netRef=${fl.id}`);
+                    }}
+                    className="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs"
+                  >
+                    Share with Analyst
+                  </Button>
                   <Button size="sm" variant="outline" onClick={() => setSelectedFlowReport(null)} className="text-xs">
                     Close Report
                   </Button>

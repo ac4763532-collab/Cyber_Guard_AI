@@ -188,3 +188,34 @@ def test_upload_pcap_network_endpoint(client, db_session):
     )
     assert reply_resp.status_code == 201
     assert reply_resp.json()["flagged"] == 0
+
+    # Verify network flow download, save-to-case, and detail for shared analyst
+    net_ev_id = by_port[4444]["id"]
+    analyst = user_service.create_user(
+        db_session,
+        email="net_analyst@corp.com",
+        password="ValidPassword123!",
+        full_name="Net Analyst",
+        role="analyst",
+        status=UserStatus.ACTIVE,
+    )
+    db_session.commit()
+    from app.models.direct_message import DirectMessage
+    db_session.add(DirectMessage(sender_id=user.id, recipient_id=analyst.id, body=f"[NET_FILE:{net_ev_id}|capture.pcap]"))
+    db_session.commit()
+
+    analyst_token = create_access_token(
+        subject=str(analyst.id),
+        extra_claims={"role": "analyst", "public_user_id": analyst.public_user_id},
+    )
+    dl_net = client.get(f"/api/v1/network/flows/{net_ev_id}/download", headers={"Authorization": f"Bearer {analyst_token}"})
+    assert dl_net.status_code == 200
+    assert len(dl_net.content) > 0
+
+    case_net = client.post(f"/api/v1/network/flows/{net_ev_id}/save-to-case", headers={"Authorization": f"Bearer {analyst_token}"})
+    assert case_net.status_code == 201, f"Unexpected {case_net.status_code}: {case_net.text}"
+    assert case_net.json()["case_number"].startswith("CG-")
+
+    detail_net = client.get(f"/api/v1/network/flows/{net_ev_id}/detail", headers={"Authorization": f"Bearer {analyst_token}"})
+    assert detail_net.status_code == 200
+    assert detail_net.json()["destination_port"] == 4444

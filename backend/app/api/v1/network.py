@@ -7,6 +7,7 @@ and real-time port sweep / anomalous egress detection.
 
 from __future__ import annotations
 
+import base64
 import csv
 import hashlib
 import io
@@ -245,6 +246,7 @@ def ingest_network_telemetry(
 
     ingested = 0
     flagged = 0
+    created_events: list[SecurityEvent] = []
 
     for flow in payload.flows:
         ev_time = flow.timestamp or datetime.now(timezone.utc)
@@ -322,6 +324,7 @@ def ingest_network_telemetry(
         if is_flagged:
             flagged += 1
 
+        created_events.append(event)
         ingested += 1
 
     if payload.sensor_id:
@@ -346,6 +349,7 @@ def ingest_network_telemetry(
         "status": "ingested",
         "total_flows": ingested,
         "flagged_threats": flagged,
+        "event_ids": [str(e.id) for e in created_events],
     }
 
 
@@ -763,10 +767,14 @@ async def upload_network_flows(
 
     content = ""
     filename = ""
+    orig_filename = ""
+    raw_bytes_for_storage: Optional[bytes] = None
     flows: list[IngestFlowItem] = []
     if file is not None:
         raw_bytes = await file.read()
+        raw_bytes_for_storage = raw_bytes
         filename = file.filename or ""
+        orig_filename = filename
         pcap_magics = (b"\xd4\xc3\xb2\xa1", b"\x4d\x3c\xb2\xa1", b"\xa1\xb2\xc3\xd4", b"\xa1\xb2\x3c\x4d", b"\x0a\x0d\x0d\x0a")
         if raw_bytes[:4] in pcap_magics or filename.lower().endswith((".pcap", ".pcapng")):
             flows = _parse_pcap_bytes(raw_bytes)
@@ -776,11 +784,16 @@ async def upload_network_flows(
                 import io as _io
                 import zipfile
                 with zipfile.ZipFile(_io.BytesIO(raw_bytes)) as zf:
-                    flows = _parse_pcap_bytes(zf.read(filename))
+                    pcap_bytes = zf.read(filename)
+                    raw_bytes_for_storage = pcap_bytes
+                    orig_filename = filename
+                    flows = _parse_pcap_bytes(pcap_bytes)
             else:
                 flows = _parse_network_flows(content, filename)
     elif raw_flows:
         content = raw_flows.replace("\x00", "")
+        raw_bytes_for_storage = content.encode("utf-8")
+        orig_filename = "pasted_flows.txt"
         flows = _parse_network_flows(content, filename)
 
     if not flows:
@@ -791,11 +804,270 @@ async def upload_network_flows(
 
     batch_req = IngestFlowBatchRequest(sensor_id=None, flows=flows)
     result = ingest_network_telemetry(payload=batch_req, db=db, current_user=current_user)
+
+    ev_ids = result.get("event_ids") or []
+    if ev_ids:
+        root_id = str(ev_ids[0])
+        stored_name = orig_filename or filename or "network_capture.json"
+        b64_payload = (
+            base64.b64encode(raw_bytes_for_storage).decode("ascii")
+            if raw_bytes_for_storage and len(raw_bytes_for_storage) <= 4_000_000
+            else None
+        )
+        ev_uuids = [uuid.UUID(eid) for eid in ev_ids]
+        ev_objs = list(db.execute(select(SecurityEvent).where(SecurityEvent.id.in_(ev_uuids))).scalars().all())
+        for ev_obj in ev_objs:
+            norm_p = dict(ev_obj.normalized_payload or {})
+            norm_p["batch_root_id"] = root_id
+            norm_p["uploaded_filename"] = stored_name
+            if str(ev_obj.id) == root_id and b64_payload:
+                norm_p["uploaded_file_b64"] = b64_payload
+            ev_obj.normalized_payload = norm_p
+        db.commit()
+
     return {
         "status": "ok",
         "ingested": result.get("total_flows", len(flows)),
         "flagged": result.get("flagged_threats", 0),
         "message": f"Analyzed {result.get('total_flows', len(flows))} network flows ({result.get('flagged_threats', 0)} flagged).",
+    }
+
+
+def _authorize_and_build_network_file(
+    event_id: uuid.UUID,
+    db: Session,
+    current_user: User,
+) -> tuple[SecurityEvent, bytes, str, str]:
+    from app.models.case import SecurityCase
+    from app.models.direct_message import DirectMessage
+    from app.models.workspace import Workspace
+
+    ev = db.execute(
+        select(SecurityEvent).where(
+            SecurityEvent.id == event_id,
+            SecurityEvent.category == EventCategory.NETWORK,
+        )
+    ).scalar_one_or_none()
+    if ev is None:
+        raise HTTPException(status_code=404, detail="Network flow record not found.")
+
+    workspace = db.execute(select(Workspace).where(Workspace.id == ev.workspace_id)).scalar_one_or_none()
+    is_owner = workspace is not None and workspace.owner_id == current_user.id
+    is_admin = str(current_user.role).lower() == "admin"
+
+    is_shared_via_dm = False
+    has_case = False
+    if not (is_owner or is_admin):
+        is_shared_via_dm = db.execute(
+            select(DirectMessage.id).where(
+                or_(
+                    DirectMessage.recipient_id == current_user.id,
+                    DirectMessage.sender_id == current_user.id,
+                ),
+                DirectMessage.body.contains(str(event_id)),
+            ).limit(1)
+        ).scalar_one_or_none() is not None
+        if not is_shared_via_dm:
+            cases = db.execute(
+                select(SecurityCase.context).where(SecurityCase.assigned_to_id == current_user.id)
+            ).scalars().all()
+            has_case = any(
+                isinstance(ctx, dict) and ctx.get("network_event_id") == str(event_id)
+                for ctx in cases
+            )
+
+    if not (is_owner or is_admin or is_shared_via_dm or has_case):
+        raise HTTPException(status_code=403, detail="Not authorized to access this network flow.")
+
+    norm = ev.normalized_payload or {}
+    file_b64 = norm.get("uploaded_file_b64")
+    filename = norm.get("uploaded_filename") or ""
+    if not file_b64 and norm.get("batch_root_id"):
+        try:
+            root_uuid = uuid.UUID(str(norm["batch_root_id"]))
+            root_ev = db.execute(select(SecurityEvent).where(SecurityEvent.id == root_uuid)).scalar_one_or_none()
+            if root_ev and root_ev.normalized_payload:
+                file_b64 = root_ev.normalized_payload.get("uploaded_file_b64")
+                filename = filename or root_ev.normalized_payload.get("uploaded_filename") or ""
+        except Exception:
+            pass
+
+    if file_b64:
+        file_bytes = base64.b64decode(file_b64)
+        out_name = filename or f"network_{str(ev.id).split('-')[0]}.pcap"
+    else:
+        payload_export = {
+            "event_id": str(ev.id),
+            "event_time": ev.event_time.isoformat(),
+            "severity": ev.severity.value if hasattr(ev.severity, "value") else str(ev.severity),
+            "action": ev.action,
+            "source_ip": ev.source_ip,
+            "source_port": ev.source_port,
+            "destination_ip": ev.destination_ip,
+            "destination_port": ev.destination_port,
+            "normalized_payload": ev.normalized_payload,
+            "raw_payload": ev.raw_payload,
+        }
+        file_bytes = json.dumps(payload_export, indent=2, default=str).encode("utf-8")
+        out_name = f"network_{str(ev.id).split('-')[0]}.json"
+
+    lower = out_name.lower()
+    media_type = (
+        "text/csv" if lower.endswith(".csv") else
+        "application/json" if lower.endswith(".json") else
+        "application/zip" if lower.endswith(".zip") else
+        "application/vnd.tcpdump.pcap" if lower.endswith((".pcap", ".pcapng")) else
+        "text/plain"
+    )
+    return ev, file_bytes, out_name, media_type
+
+
+@router.get("/flows/{event_id}/detail", response_model=FlowRecord, summary="Get single network flow forensic details")
+def get_network_flow_detail(
+    event_id: uuid.UUID,
+    db: DBDep,
+    current_user: CurrentActiveUser,
+) -> FlowRecord:
+    from app.models.finding import AgentFinding
+
+    ev, _, _, _ = _authorize_and_build_network_file(event_id, db, current_user)
+    norm = ev.normalized_payload or {}
+    raw = ev.raw_payload or {}
+    ml_threat = norm.get("ml_threat") or {}
+    ev_findings = list(
+        db.execute(select(AgentFinding).where(AgentFinding.primary_event_id == ev.id)).scalars().all()
+    )
+    risk_score = float(
+        ml_threat.get("risk_score")
+        or (85.0 if ev.severity == EventSeverity.HIGH else 95.0 if ev.severity == EventSeverity.CRITICAL else 45.0 if ev.severity == EventSeverity.MEDIUM else 8.0)
+    )
+    attack_type = str(ml_threat.get("attack_type") or (ev_findings[0].rule_id if ev_findings else "benign"))
+    reasons = [str(f.title or f.description) for f in ev_findings if (f.title or f.description)]
+    if not reasons and attack_type != "benign":
+        reasons.append(f"Detected {attack_type.replace('_', ' ')} pattern on port {ev.destination_port or 'unknown'}")
+
+    return FlowRecord(
+        id=str(ev.id),
+        timestamp=ev.received_at.isoformat(),
+        source_ip=ev.source_ip or "0.0.0.0",
+        destination_ip=ev.destination_ip or "0.0.0.0",
+        source_port=ev.source_port,
+        destination_port=ev.destination_port,
+        protocol=str(norm.get("protocol") or raw.get("protocol") or "TCP"),
+        severity=ev.severity.value,
+        action=ev.action or "allowed",
+        rule=str(norm["rule"]) if "rule" in norm else None,
+        threat_intel_match=ev.severity in [EventSeverity.HIGH, EventSeverity.CRITICAL],
+        risk_score=round(risk_score, 1),
+        attack_type=attack_type,
+        bytes_sent=int(norm.get("bytes_sent") or raw.get("bytes_sent") or 0),
+        packet_count=int(norm.get("packet_count") or raw.get("packet_count") or 1),
+        reasons=reasons,
+    )
+
+
+@router.get("/flows/{event_id}/download", summary="Download shared network capture or flow JSON")
+def download_network_file(
+    event_id: uuid.UUID,
+    db: DBDep,
+    current_user: CurrentActiveUser,
+):
+    from fastapi import Response
+    _, file_bytes, filename, media_type = _authorize_and_build_network_file(event_id, db, current_user)
+    return Response(
+        content=file_bytes,
+        media_type=media_type,
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.post("/flows/{event_id}/save-to-case", status_code=status.HTTP_201_CREATED, summary="Save shared network capture/flow to Analyst My Cases")
+def save_network_to_case(
+    event_id: uuid.UUID,
+    db: DBDep,
+    current_user: CurrentActiveUser,
+) -> dict[str, Any]:
+    from app.models.analyst import AnalystProfile
+    from app.models.enums import CasePriority, EvidenceType, FindingCategory
+    from app.models.evidence import SecurityEvidence
+    from app.schemas.case import CaseCreate
+    from app.services import case_service
+
+    ev, file_bytes, filename, media_type = _authorize_and_build_network_file(event_id, db, current_user)
+    analyst_ws = _get_user_workspace(db, current_user)
+    sha256_hex = hashlib.sha256(file_bytes).hexdigest()
+
+    analyst_profile = db.execute(
+        select(AnalystProfile).where(AnalystProfile.user_id == current_user.id)
+    ).scalar_one_or_none()
+
+    sev = ev.severity if ev.severity != EventSeverity.INFO else EventSeverity.MEDIUM
+    case_priority = CasePriority.HIGH if ev.severity in (EventSeverity.HIGH, EventSeverity.CRITICAL) else CasePriority.MEDIUM
+    norm = ev.normalized_payload or {}
+    attack_type = str((norm.get("ml_threat") or {}).get("attack_type") or "network_anomaly")
+
+    case_dto = CaseCreate(
+        title=f"Network Investigation: {ev.source_ip or '0.0.0.0'} -> {ev.destination_ip or '0.0.0.0'}:{ev.destination_port or 0}",
+        description=(
+            f"Network Capture: {filename}\n"
+            f"Source: {ev.source_ip}:{ev.source_port or 0}\n"
+            f"Destination: {ev.destination_ip}:{ev.destination_port or 0}\n"
+            f"Protocol: {norm.get('protocol', 'TCP')}\n"
+            f"Detection: {attack_type}\n"
+            f"SHA-256: {sha256_hex}"
+        ),
+        priority=case_priority,
+        severity=sev,
+        category=FindingCategory.DATA_EXFILTRATION if "exfil" in attack_type else FindingCategory.PORT_SCAN,
+        assigned_to_id=current_user.id if analyst_profile is not None else None,
+        tags=["network-evidence", filename.split(".")[-1].lower() if "." in filename else "pcap"],
+        context={
+            "network_event_id": str(ev.id),
+            "network_filename": filename,
+            "source_ip": ev.source_ip,
+            "destination_ip": ev.destination_ip,
+            "destination_port": ev.destination_port,
+            "sha256": sha256_hex,
+        },
+    )
+
+    sec_case = case_service.create_case(
+        db,
+        dto=case_dto,
+        actor=current_user,
+        workspace_id=analyst_ws.id,
+    )
+
+    evidence = SecurityEvidence.build(
+        workspace_id=sec_case.workspace_id,
+        case_id=sec_case.id,
+        original_filename=filename,
+        stored_filename=filename,
+        content_hash=sha256_hex,
+        file_size_bytes=len(file_bytes),
+        evidence_type=EvidenceType.FILE,
+        uploaded_by_id=current_user.id,
+        description=f"Shared network evidence {filename} ({ev.source_ip} -> {ev.destination_ip}:{ev.destination_port})",
+        mime_type=media_type,
+        event_ids=[str(ev.id)],
+        tags=["network-evidence"],
+        metadata={"source_ip": ev.source_ip, "destination_ip": ev.destination_ip, "destination_port": ev.destination_port, "filename": filename},
+    )
+    try:
+        storage_path = evidence.get_storage_path()
+        storage_path.parent.mkdir(parents=True, exist_ok=True)
+        storage_path.write_bytes(file_bytes)
+    except OSError as disk_err:
+        logger.warning("Could not write network file to disk (%s); persisting DB record only.", disk_err)
+
+    db.add(evidence)
+    db.commit()
+
+    return {
+        "case_id": str(sec_case.id),
+        "case_number": sec_case.case_number,
+        "evidence_id": str(evidence.id),
+        "filename": filename,
     }
 
 
@@ -805,16 +1077,8 @@ def redetect_network_flow(
     db: DBDep,
     current_user: CurrentActiveUser,
 ) -> dict[str, Any]:
-    workspace = _get_user_workspace(db, current_user)
-    ev = db.execute(
-        select(SecurityEvent).where(
-            SecurityEvent.id == event_id,
-            SecurityEvent.workspace_id == workspace.id,
-            SecurityEvent.category == EventCategory.NETWORK,
-        )
-    ).scalar_one_or_none()
-    if ev is None:
-        raise HTTPException(status_code=404, detail="Network flow record not found.")
+    ev, _, _, _ = _authorize_and_build_network_file(event_id, db, current_user)
+    workspace_id = ev.workspace_id
 
     norm = dict(ev.normalized_payload or {})
     raw = ev.raw_payload or {}
@@ -824,7 +1088,7 @@ def redetect_network_flow(
     dst_port = int(ev.destination_port or raw.get("destination_port") or 0)
 
     agent = NetworkAnalysisAgent(config={})
-    ctx = AgentContext(db=db, event=ev, source=None, workspace_id=workspace.id)
+    ctx = AgentContext(db=db, event=ev, source=None, workspace_id=workspace_id)
     res = agent.process(ctx)
 
     ml_threat = ml_engine.predict_network_threat(

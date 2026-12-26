@@ -174,17 +174,57 @@ export default function AnalystMessages() {
     }
   };
 
+  const handleDownloadNet = async (netId: string, suggestedName?: string) => {
+    try {
+      const res = await api.get(`/network/flows/${netId}/download`, { responseType: "blob" });
+      const disp = String(res.headers?.["content-disposition"] || "");
+      const m = disp.match(/filename="([^"]+)"/);
+      const fname = m?.[1] || suggestedName || `network_${netId.split("-")[0]}.pcap`;
+      const blob = new Blob([res.data]);
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = fname;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(url);
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to download network capture.");
+    }
+  };
+
+  const handleSaveNetToCase = async (netId: string) => {
+    setSavingEmlId(netId);
+    try {
+      const { data } = await api.post<{ case_id: string; case_number: string; filename: string }>(
+        `/network/flows/${netId}/save-to-case`
+      );
+      toast.success(`Saved ${data.filename} to Case ${data.case_number}`);
+      queryClient.invalidateQueries({ queryKey: ["analyst-my-cases"] });
+      navigate(`/analyst/cases/${data.case_id}`);
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to save network capture to My Cases.");
+    } finally {
+      setSavingEmlId(null);
+    }
+  };
+
   const renderMessageContent = (body: string, outgoing: boolean) => {
     const tagMatch = body.match(/\[EML_FILE:([0-9a-fA-F-]+)\|([^\]]*)\]/);
     const logMatch = body.match(/\[LOG_FILE:([0-9a-fA-F-]+)\|([^\]]*)\]/);
+    const netMatch = body.match(/\[NET_FILE:([0-9a-fA-F-]+)\|([^\]]*)\]/);
     const legacyMatch = body.match(/evidence item ([0-9a-fA-F]{8}-[0-9a-fA-F-]{27})/i);
     const emlId = tagMatch?.[1] || legacyMatch?.[1];
     const emlSubject = tagMatch?.[2];
     const logId = logMatch?.[1];
     const logLabel = logMatch?.[2];
+    const netId = netMatch?.[1];
+    const netLabel = netMatch?.[2];
     const cleanText = body
       .replace(/\[EML_FILE:[^\]]+\]/g, "")
       .replace(/\[LOG_FILE:[^\]]+\]/g, "")
+      .replace(/\[NET_FILE:[^\]]+\]/g, "")
       .trim();
     return (
       <div className="space-y-2">
@@ -249,6 +289,38 @@ export default function AnalystMessages() {
                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-bold bg-cyan-500 text-slate-950 hover:bg-cyan-400 transition disabled:opacity-60"
               >
                 <Briefcase size={11} /> {savingEmlId === logId ? "Saving..." : "Save to My Cases"}
+              </button>
+            </div>
+          </div>
+        )}
+        {netId && (
+          <div className={`p-2.5 rounded-xl border space-y-2 ${
+            outgoing
+              ? "bg-slate-950/20 border-slate-950/20"
+              : "bg-slate-100 dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100"
+          }`}>
+            <div className="flex items-center gap-2 min-w-0">
+              <FileText size={16} className="shrink-0 text-cyan-400" />
+              <div className="min-w-0">
+                <p className="font-mono text-[11px] font-bold truncate">{netLabel || `network_${netId.split("-")[0]}.pcap`}</p>
+                <p className="text-[10px] opacity-80 truncate">Client network capture / flow</p>
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={() => handleDownloadNet(netId, netLabel)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-bold bg-emerald-500 text-slate-950 hover:bg-emerald-400 transition"
+              >
+                <Download size={11} /> Download Capture
+              </button>
+              <button
+                type="button"
+                disabled={savingEmlId === netId}
+                onClick={() => handleSaveNetToCase(netId)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-bold bg-cyan-500 text-slate-950 hover:bg-cyan-400 transition disabled:opacity-60"
+              >
+                <Briefcase size={11} /> {savingEmlId === netId ? "Saving..." : "Save to My Cases"}
               </button>
             </div>
           </div>

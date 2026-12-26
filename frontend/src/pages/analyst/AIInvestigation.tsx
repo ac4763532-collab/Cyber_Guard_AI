@@ -197,6 +197,51 @@ export default function AIInvestigation() {
   const logEventId: string = caseDetail?.context?.log_event_id || "";
   const networkEventId: string = caseDetail?.context?.network_event_id || "";
 
+  const { data: networkDetail, isLoading: loadingNetworkDetail, refetch: refetchNetworkDetail } = useQuery<any>({
+    queryKey: ["analyst-workbench-network-detail", networkEventId],
+    queryFn: async () => {
+      if (!networkEventId) return null;
+      const res = await api.get<any>(`/network/flows/${networkEventId}/detail`);
+      return res.data;
+    },
+    enabled: Boolean(networkEventId) && activeDomain === "network",
+  });
+
+  const redetectNetworkMutation = useMutation({
+    mutationFn: async () => {
+      if (!networkEventId) throw new Error("No linked network event found for this case.");
+      const res = await api.post(`/network/flows/${networkEventId}/redetect`);
+      return res.data;
+    },
+    onSuccess: (data: any) => {
+      toast.success(`Network re-investigation complete — ${String(data?.severity || "updated").toUpperCase()} (${data?.ml_threat?.attack_type || "analyzed"})`);
+      queryClient.invalidateQueries({ queryKey: ["analyst-workbench-network-detail", networkEventId] });
+      queryClient.invalidateQueries({ queryKey: ["analyst-workbench-network-forensics", networkEventId] });
+      refetchNetworkDetail();
+    },
+    onError: (err: any) => {
+      toast.error(err?.response?.data?.detail || err?.message || "Failed to run network re-investigation.");
+    },
+  });
+
+  const handleDownloadNetworkFile = async () => {
+    if (!networkEventId) return;
+    try {
+      const res = await api.get(`/network/flows/${networkEventId}/download`, { responseType: "blob" });
+      const blob = new Blob([res.data]);
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = caseDetail?.context?.network_filename || `network_${networkEventId.split("-")[0]}.pcap`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(url);
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to download network capture.");
+    }
+  };
+
   const { data: networkForensics, isLoading: loadingNetworkForensics } = useQuery<any>({
     queryKey: ["analyst-workbench-network-forensics", networkEventId],
     queryFn: async () => {
@@ -1110,34 +1155,147 @@ export default function AIInvestigation() {
           {activeDomain === "network" && (networkEventId || activeCase) && (
             <Card className="lg:col-span-3 bg-slate-900 border-slate-800">
               <CardHeader className="border-b border-slate-800/80 pb-4">
-                <span className="text-[10px] font-mono uppercase tracking-wider text-cyan-400">
-                  Technical Network Telemetry • Case {activeCase?.case_number || activeCase?.id.slice(0, 8)}
-                </span>
-                <CardTitle className="text-lg text-slate-100 mt-1 flex items-center gap-2">
-                  <Wifi size={18} className="text-cyan-400" />
-                  {networkForensics?.title || activeCase?.title || "Network Telemetry Investigation"}
-                </CardTitle>
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                  <div>
+                    <span className="text-[10px] font-mono uppercase tracking-wider text-cyan-400">
+                      Technical Network Telemetry • {networkEventId ? `Event ${networkEventId.slice(0, 8)}` : `Case ${activeCase?.case_number || activeCase?.id.slice(0, 8)}`}
+                    </span>
+                    <CardTitle className="text-lg text-slate-100 mt-1 flex items-center gap-2">
+                      <Wifi size={18} className="text-cyan-400" />
+                      {networkDetail ? `${networkDetail.source_ip}:${networkDetail.source_port ?? 0} → ${networkDetail.destination_ip}:${networkDetail.destination_port ?? 0} (${networkDetail.protocol})` : (networkForensics?.title || activeCase?.title || "Network Telemetry Investigation")}
+                    </CardTitle>
+                  </div>
+                  {networkEventId && (
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={handleDownloadNetworkFile}
+                        className="border-slate-700 text-slate-200 hover:bg-slate-800 text-xs"
+                      >
+                        <Download size={13} className="mr-1.5" />
+                        Download Capture ({caseDetail?.context?.network_filename || "artifact"})
+                      </Button>
+                      <Button
+                        size="sm"
+                        onClick={() => redetectNetworkMutation.mutate()}
+                        disabled={redetectNetworkMutation.isPending}
+                        className="bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs"
+                      >
+                        <RefreshCw size={13} className={`mr-1.5 ${redetectNetworkMutation.isPending ? "animate-spin" : ""}`} />
+                        {redetectNetworkMutation.isPending ? "Investigating..." : "Run Deep Re-Investigation"}
+                      </Button>
+                    </div>
+                  )}
+                </div>
               </CardHeader>
-              <CardContent className="p-5 space-y-4 text-xs">
-                {loadingNetworkForensics ? (
-                  <div className="py-8 text-center">
-                    <Spinner label="Loading network telemetry..." />
+
+              <CardContent className="p-5 space-y-5 text-xs">
+                {loadingNetworkForensics || loadingNetworkDetail ? (
+                  <div className="py-10 text-center">
+                    <Spinner label="Loading technical network telemetry..." />
                   </div>
                 ) : (
-                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                    <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-2">
-                      <h4 className="font-bold text-slate-200">Telemetry Summary</h4>
-                      <p className="text-slate-400">
-                        {networkForensics?.short_description || activeCase?.description || "Inspect attached network flow records and IOCs."}
-                      </p>
+                  <>
+                    {/* Top 4-Card Telemetry Strip */}
+                    <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                      <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800">
+                        <p className="text-[10px] font-mono uppercase text-slate-500">Severity &amp; Action</p>
+                        <p className={`text-base font-black uppercase mt-1 ${
+                          networkDetail?.severity === "critical" || networkDetail?.severity === "high"
+                            ? "text-rose-400"
+                            : networkDetail?.severity === "medium"
+                            ? "text-amber-400"
+                            : "text-emerald-400"
+                        }`}>
+                          {networkDetail?.severity || activeCase?.severity || "info"}
+                        </p>
+                        <p className="text-[10px] font-mono text-slate-400 mt-0.5 uppercase">
+                          Action: {networkDetail?.action || "allowed"}
+                        </p>
+                      </div>
+                      <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800">
+                        <p className="text-[10px] font-mono uppercase text-slate-500">Risk Score &amp; Class</p>
+                        <p className="text-base font-black font-mono text-slate-100 mt-1">
+                          {Number(networkDetail?.risk_score ?? 0).toFixed(1)} / 100
+                        </p>
+                        <p className="text-[10px] font-mono text-cyan-400 mt-0.5 uppercase">
+                          {String(networkDetail?.attack_type || "benign").replace(/_/g, " ")}
+                        </p>
+                      </div>
+                      <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800">
+                        <p className="text-[10px] font-mono uppercase text-slate-500">Flow Endpoint</p>
+                        <p className="text-xs font-bold font-mono text-slate-200 mt-1 truncate">
+                          {networkDetail?.destination_ip || caseDetail?.context?.destination_ip || "N/A"}:{networkDetail?.destination_port ?? caseDetail?.context?.destination_port ?? "?"}
+                        </p>
+                        <p className="text-[10px] font-mono text-slate-400 mt-0.5">
+                          Protocol: {networkDetail?.protocol || "TCP"}
+                        </p>
+                      </div>
+                      <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800">
+                        <p className="text-[10px] font-mono uppercase text-slate-500">Volume &amp; Packets</p>
+                        <p className="text-base font-black font-mono text-slate-100 mt-1">
+                          {networkDetail?.packet_count ?? 1} pkt{(networkDetail?.packet_count ?? 1) > 1 ? "s" : ""}
+                        </p>
+                        <p className="text-[10px] font-mono text-slate-400 mt-0.5">
+                          {networkDetail?.bytes_sent ?? 0} bytes
+                        </p>
+                      </div>
                     </div>
-                    <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-2">
-                      <h4 className="font-bold text-slate-200">Raw Network Flow Payload</h4>
-                      <pre className="p-3 rounded-lg bg-slate-900 border border-slate-800 font-mono text-[11px] text-slate-300 max-h-56 overflow-auto whitespace-pre-wrap break-all">
-                        {JSON.stringify(networkForensics?.analyst_view?.raw_payload || caseDetail?.context || {}, null, 2)}
-                      </pre>
+
+                    {/* Flow Forensics & Detection Engines */}
+                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                      <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-2">
+                        <h4 className="font-bold text-slate-200 flex items-center gap-2">
+                          <Cpu size={14} className="text-cyan-400" />
+                          Detection Engines &amp; Triggered Reasons
+                        </h4>
+                        <div className="flex flex-wrap gap-1.5 text-[10px] font-mono">
+                          <span className="px-2 py-0.5 rounded bg-cyan-500/10 border border-cyan-500/30 text-cyan-300">
+                            PCAP/PCAPNG Binary Decoder
+                          </span>
+                          <span className="px-2 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/30 text-emerald-300">
+                            NetworkAnalysisAgent (5 Rules)
+                          </span>
+                          <span className="px-2 py-0.5 rounded bg-amber-500/10 border border-amber-500/30 text-amber-300">
+                            RandomForest + Port Heuristics
+                          </span>
+                        </div>
+                        {(networkDetail?.reasons || []).length === 0 ? (
+                          <p className="text-slate-500 text-[11px]">No malicious rules triggered for this flow.</p>
+                        ) : (
+                          <ul className="space-y-1.5 text-[11px] text-amber-300 font-mono">
+                            {networkDetail.reasons.map((r: string, i: number) => (
+                              <li key={i} className="p-2 rounded bg-slate-900 border border-slate-800">{r}</li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+
+                      <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-2">
+                        <div className="flex items-center justify-between">
+                          <h4 className="font-bold text-slate-200 flex items-center gap-2">
+                            <FileText size={14} className="text-cyan-400" />
+                            Raw Network Flow Payload (JSON)
+                          </h4>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => {
+                              navigator.clipboard.writeText(JSON.stringify(networkForensics?.analyst_view?.raw_payload || networkDetail || caseDetail?.context || {}, null, 2));
+                              toast.success("Raw network payload copied to clipboard");
+                            }}
+                            className="border-slate-700 text-slate-300 hover:bg-slate-800 text-[11px] h-7 px-2.5"
+                          >
+                            <Copy size={11} className="mr-1" /> Copy JSON
+                          </Button>
+                        </div>
+                        <pre className="p-3 rounded-lg bg-slate-900 border border-slate-800 font-mono text-[11px] text-slate-300 max-h-56 overflow-auto whitespace-pre-wrap break-all">
+                          {JSON.stringify(networkForensics?.analyst_view?.raw_payload || networkDetail || caseDetail?.context || {}, null, 2)}
+                        </pre>
+                      </div>
                     </div>
-                  </div>
+                  </>
                 )}
               </CardContent>
             </Card>

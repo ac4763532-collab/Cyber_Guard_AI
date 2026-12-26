@@ -66,20 +66,38 @@ export default function PersonalMessages() {
   const targetUserParam = searchParams.get("user") || "";
   const evidenceRef = searchParams.get("ref");
   const logRef = searchParams.get("logRef");
+  const netRef = searchParams.get("netRef");
 
   const [targetInput, setTargetInput] = useState("");
   const [activeRecipient, setActiveRecipient] = useState(targetUserParam);
   const [attachedEml, setAttachedEml] = useState<{ id: string; subject: string; sender: string; score?: number } | null>(null);
   const [attachedLog, setAttachedLog] = useState<{ id: string; label: string; filename: string } | null>(null);
+  const [attachedNet, setAttachedNet] = useState<{ id: string; label: string; filename: string } | null>(null);
   const [inputText, setInputText] = useState(
     evidenceRef
       ? "Hello! Please review this attached .eml file for phishing/threat analysis."
       : logRef
       ? "Hello! Please review this attached log file for security investigation."
+      : netRef
+      ? "Hello! Please review this attached network capture/flow for threat investigation."
       : ""
   );
   const [isSending, setIsSending] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!netRef) return;
+    api
+      .get<any>(`/network/flows/${netRef}/detail`)
+      .then((res) => {
+        const d = res.data;
+        const label = `${d.source_ip}:${d.source_port ?? 0} -> ${d.destination_ip}:${d.destination_port ?? 0} (${d.protocol})`;
+        setAttachedNet({ id: netRef, label, filename: `network_${netRef.split("-")[0]}.pcap` });
+      })
+      .catch(() => {
+        setAttachedNet({ id: netRef, label: "Attached Network Flow", filename: `network_${netRef.split("-")[0]}.pcap` });
+      });
+  }, [netRef]);
 
   useEffect(() => {
     if (!logRef) return;
@@ -230,17 +248,41 @@ export default function PersonalMessages() {
     }
   };
 
+  const handleDownloadNet = async (netId: string, suggestedName?: string) => {
+    try {
+      const res = await api.get(`/network/flows/${netId}/download`, { responseType: "blob" });
+      const disp = String(res.headers?.["content-disposition"] || "");
+      const m = disp.match(/filename="([^"]+)"/);
+      const fname = m?.[1] || suggestedName || `network_${netId.split("-")[0]}.pcap`;
+      const blob = new Blob([res.data]);
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = fname;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(url);
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to download network capture.");
+    }
+  };
+
   const renderMessageContent = (body: string, outgoing: boolean) => {
     const tagMatch = body.match(/\[EML_FILE:([0-9a-fA-F-]+)\|([^\]]*)\]/);
     const logMatch = body.match(/\[LOG_FILE:([0-9a-fA-F-]+)\|([^\]]*)\]/);
+    const netMatch = body.match(/\[NET_FILE:([0-9a-fA-F-]+)\|([^\]]*)\]/);
     const legacyMatch = body.match(/evidence item ([0-9a-fA-F]{8}-[0-9a-fA-F-]{27})/i);
     const emlId = tagMatch?.[1] || legacyMatch?.[1];
     const emlSubject = tagMatch?.[2];
     const logId = logMatch?.[1];
     const logLabel = logMatch?.[2];
+    const netId = netMatch?.[1];
+    const netLabel = netMatch?.[2];
     const cleanText = body
       .replace(/\[EML_FILE:[^\]]+\]/g, "")
       .replace(/\[LOG_FILE:[^\]]+\]/g, "")
+      .replace(/\[NET_FILE:[^\]]+\]/g, "")
       .trim();
     return (
       <div className="space-y-2">
@@ -297,18 +339,51 @@ export default function PersonalMessages() {
             </button>
           </div>
         )}
+        {netId && (
+          <div className={`p-2.5 rounded-xl border flex items-center justify-between gap-3 ${
+            outgoing
+              ? "bg-slate-950/20 border-slate-950/20 text-slate-950"
+              : "bg-slate-100 dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100"
+          }`}>
+            <div className="flex items-center gap-2 min-w-0">
+              <FileText size={16} className="shrink-0" />
+              <div className="min-w-0">
+                <p className="font-mono text-[11px] font-bold truncate">{netLabel || `network_${netId.split("-")[0]}.pcap`}</p>
+                <p className="text-[10px] opacity-80 truncate">Network Capture / Flow Evidence</p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => handleDownloadNet(netId, netLabel)}
+              className={`shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-bold transition ${
+                outgoing
+                  ? "bg-slate-950 text-cyan-400 hover:bg-slate-900"
+                  : "bg-cyan-500 text-slate-950 hover:bg-cyan-400"
+              }`}
+            >
+              <Download size={11} /> Download Capture
+            </button>
+          </div>
+        )}
       </div>
     );
   };
 
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
-    if ((!inputText.trim() && !attachedEml && !attachedLog) || !activeRecipient || isSending) return;
+    if ((!inputText.trim() && !attachedEml && !attachedLog && !attachedNet) || !activeRecipient || isSending) return;
 
-    const baseText = inputText.trim() || (attachedLog ? "Please analyze this attached log file." : "Please analyze this attached .eml file.");
+    const baseText =
+      inputText.trim() ||
+      (attachedNet
+        ? "Please analyze this attached network capture/flow."
+        : attachedLog
+        ? "Please analyze this attached log file."
+        : "Please analyze this attached .eml file.");
     const attachments: string[] = [];
     if (attachedEml) attachments.push(`[EML_FILE:${attachedEml.id}|${attachedEml.subject.replace(/[\[\]|]/g, "")}]`);
     if (attachedLog) attachments.push(`[LOG_FILE:${attachedLog.id}|${attachedLog.filename.replace(/[\[\]|]/g, "")}]`);
+    if (attachedNet) attachments.push(`[NET_FILE:${attachedNet.id}|${attachedNet.filename.replace(/[\[\]|]/g, "")}]`);
     const textToSend = attachments.length > 0 ? `${baseText}\n${attachments.join("\n")}` : baseText;
     setIsSending(true);
 
@@ -317,6 +392,7 @@ export default function PersonalMessages() {
       setInputText("");
       setAttachedEml(null);
       setAttachedLog(null);
+      setAttachedNet(null);
       refetchMessages();
       refetchContacts();
     } catch (err: any) {
@@ -578,6 +654,29 @@ export default function PersonalMessages() {
               </button>
             </div>
           )}
+          {attachedNet && (
+            <div className="flex items-center justify-between gap-3 px-3 py-2 rounded-xl bg-cyan-500/10 border border-cyan-500/30 text-xs">
+              <div className="flex items-center gap-2 min-w-0">
+                <FileText size={15} className="text-cyan-400 shrink-0" />
+                <div className="min-w-0">
+                  <p className="font-mono font-bold text-cyan-500 dark:text-cyan-400 truncate">
+                    Attached: {attachedNet.filename}
+                  </p>
+                  <p className="text-[11px] text-slate-600 dark:text-slate-300 truncate">
+                    {attachedNet.label}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAttachedNet(null)}
+                className="text-slate-400 hover:text-rose-500 p-1"
+                title="Remove attachment"
+              >
+                <X size={14} />
+              </button>
+            </div>
+          )}
           <form onSubmit={handleSend} className="flex gap-2">
             <Input
               value={inputText}
@@ -588,7 +687,7 @@ export default function PersonalMessages() {
             />
             <Button
               type="submit"
-              disabled={!activeRecipient || (!inputText.trim() && !attachedEml && !attachedLog) || isSending}
+              disabled={!activeRecipient || (!inputText.trim() && !attachedEml && !attachedLog && !attachedNet) || isSending}
               className="bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold px-4 h-10 shadow-xs"
             >
               <Send size={14} />

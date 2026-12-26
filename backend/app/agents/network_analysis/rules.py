@@ -240,7 +240,7 @@ class BeaconingRule(BaseRule):
     def evaluate(self, context: AgentContext) -> FindingSpec | None:
         event = context.event
 
-        if not event.destination_ip:
+        if not event.destination_ip or _is_private_ip(event.destination_ip):
             return None
 
         cutoff = event.event_time - timedelta(minutes=self._WINDOW_MINUTES)
