@@ -265,7 +265,9 @@ def resolve_event_id(event: SecurityEvent) -> Optional[str]:
       - event_type = "windows.security.4624" -> "4624"
       - event_type = "windows.4624" -> "4624"
     """
-    raw = event.raw_payload or {}
+    raw_base = event.raw_payload or {}
+    raw_ed = raw_base.get("event_data") if isinstance(raw_base.get("event_data"), dict) else {}
+    raw = {**raw_ed, **raw_base}
     ev_id = raw.get("EventID") or raw.get("event_id") or raw.get("eventId")
     if ev_id is not None:
         return str(ev_id).strip()
@@ -677,7 +679,9 @@ def explain_security_event(
     """
     kb = load_knowledge_base()
     event_id_str = resolve_event_id(event)
-    raw = event.raw_payload or {}
+    raw_base = event.raw_payload or {}
+    raw_ed = raw_base.get("event_data") if isinstance(raw_base.get("event_data"), dict) else {}
+    raw = {**raw_ed, **raw_base}
     device = db.get(SecuritySource, event.source_id) if event.source_id else None
     device_name = (
         (device.name if device else None)
@@ -759,10 +763,10 @@ def explain_security_event(
     # User / Account
     target_user = raw.get("TargetUserName") or raw.get("TargetUser")
     subject_user = raw.get("SubjectUserName") or raw.get("SubjectUser")
-    raw_user = raw.get("UserName") or raw.get("Username") or event.username
+    raw_user = raw.get("UserName") or raw.get("Username") or raw.get("username") or raw.get("user") or event.username
     primary_account = target_user or raw_user or subject_user
-    domain = raw.get("TargetDomainName") or raw.get("SubjectDomainName") or raw.get("Domain")
-    sid = raw.get("TargetUserSid") or raw.get("SubjectUserSid") or raw.get("UserSid")
+    domain = raw.get("TargetDomainName") or raw.get("SubjectDomainName") or raw.get("Domain") or raw.get("domain")
+    sid = raw.get("TargetUserSid") or raw.get("SubjectUserSid") or raw.get("UserSid") or raw.get("user_sid")
 
     account_type_desc = determine_account_type(primary_account)
 
@@ -784,15 +788,17 @@ def explain_security_event(
         who_expl = "No specific user account was recorded in this event record. It originated from kernel or hardware-level telemetry."
 
     # Location / Workstation / Process
-    channel = raw.get("Channel") or "Security"
+    channel = raw.get("Channel") or raw.get("channel") or "Security"
     process_path = (
         raw.get("ProcessName")
         or raw.get("NewProcessName")
         or raw.get("ImagePath")
+        or raw.get("Image")
+        or raw.get("process_name")
         or event.process_name
     )
-    source_workstation = raw.get("WorkstationName") or raw.get("Workstation")
-    source_ip = raw.get("IpAddress") or raw.get("SourceNetworkAddress") or event.source_ip
+    source_workstation = raw.get("WorkstationName") or raw.get("Workstation") or raw.get("hostname")
+    source_ip = raw.get("IpAddress") or raw.get("SourceNetworkAddress") or raw.get("source_ip") or event.source_ip
     if source_ip and source_ip not in ("-", "127.0.0.1", "::1", "localhost"):
         ip_display = source_ip
         where_expl = f"Activity targeted monitored computer '{device_name}' from remote source IP {source_ip} over the {channel} log channel."

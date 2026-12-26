@@ -364,6 +364,20 @@ def _parse_evtx_bytes(raw_bytes: bytes, max_records: int = 150) -> list[dict[str
                             if val:
                                 event_data[key] = val
 
+                    # Also extract <UserData> child elements (e.g. Event 1102 LogFileCleared)
+                    ud_el = root.find(f"{ns}UserData")
+                    if ud_el is not None:
+                        for elem in ud_el.iter():
+                            tag_name = elem.tag.split("}")[-1] if "}" in elem.tag else elem.tag
+                            val = (elem.text or "").replace("\x00", "").strip()
+                            if val and tag_name != "UserData":
+                                event_data[tag_name] = val
+
+                    # Also capture System/Security UserID SID if present
+                    sec_el = sys_el.find(f"{ns}Security") if sys_el is not None else None
+                    if sec_el is not None and sec_el.attrib.get("UserID") and "SubjectUserSid" not in event_data:
+                        event_data["SubjectUserSid"] = sec_el.attrib["UserID"]
+
                     username = (
                         event_data.get("TargetUserName")
                         or event_data.get("SubjectUserName")
@@ -405,6 +419,9 @@ def _parse_evtx_bytes(raw_bytes: bytes, max_records: int = 150) -> list[dict[str
                         summary_parts.append(f"Cmd={command_line[:180]}")
 
                     entries.append({
+                        **event_data,
+                        "EventID": event_id,
+                        "Channel": channel,
                         "event_id": event_id,
                         "event_type": (
                             "failed_login" if event_id == "4625" else
