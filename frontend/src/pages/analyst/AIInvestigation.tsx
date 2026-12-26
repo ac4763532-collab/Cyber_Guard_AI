@@ -789,7 +789,18 @@ export default function AIInvestigation() {
                     </Button>
                     <Button
                       size="sm"
-                      onClick={() => refetchLogForensics()}
+                      onClick={async () => {
+                        try {
+                          await Promise.all([
+                            queryClient.invalidateQueries({ queryKey: ["analyst-workbench-case-detail", selectedCaseId] }),
+                            queryClient.invalidateQueries({ queryKey: ["analyst-workbench-evidence", selectedCaseId] }),
+                            refetchLogForensics(),
+                          ]);
+                          toast.success("Log & Auth forensics refreshed.");
+                        } catch {
+                          toast.error("Failed to refresh log forensics.");
+                        }
+                      }}
                       disabled={fetchingLogForensics}
                       className="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs"
                     >
