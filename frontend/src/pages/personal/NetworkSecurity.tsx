@@ -55,6 +55,44 @@ interface FlowRecord {
   action: string;
   rule?: string;
   threat_intel_match: boolean;
+  risk_score?: number;
+  attack_type?: string;
+  bytes_sent?: number;
+  packet_count?: number;
+  reasons?: string[];
+}
+
+function describeIpLocation(ip: string): string {
+  if (!ip) return "Unknown Device";
+  if (ip.startsWith("10.") || ip.startsWith("192.168.") || /^172\.(1[6-9]|2\d|3[01])\./.test(ip) || ip === "127.0.0.1") {
+    return `${ip} (Your Local Network)`;
+  }
+  return `${ip} (External Internet)`;
+}
+
+function describeServicePort(port?: number): string {
+  if (!port) return "Unknown Service";
+  const map: Record<number, string> = {
+    22: "Remote Shell Login (SSH)",
+    23: "Unencrypted Remote Login (Telnet)",
+    53: "Website Address Lookup (DNS)",
+    80: "Standard Web Browsing (HTTP)",
+    123: "Internet Clock Sync (NTP)",
+    443: "Secure Encrypted Website (HTTPS)",
+    445: "Windows File Sharing (SMB)",
+    3389: "Remote Desktop Control (RDP)",
+    4444: "Suspicious Remote Control Port (4444)",
+    8080: "Web Proxy / App Server (8080)",
+    8443: "Secure Web App (8443)",
+  };
+  return map[port] || (port >= 1024 ? `App Connection (Port ${port})` : `System Port ${port}`);
+}
+
+function formatBytesFriendly(bytes?: number): string {
+  const b = bytes || 0;
+  if (b < 1024) return `${b} bytes`;
+  if (b < 1024 * 1024) return `${(b / 1024).toFixed(1)} KB`;
+  return `${(b / (1024 * 1024)).toFixed(2)} MB`;
 }
 
 export default function NetworkSecurity() {
@@ -420,77 +458,158 @@ export default function NetworkSecurity() {
         </CardContent>
       </Card>
 
-      {/* Network Security Report Modal */}
+      {/* Network Security Report Modal (Plain-English for Normal Users) */}
       <Modal open={Boolean(selectedFlowReport)} onOpenChange={(open) => { if (!open) setSelectedFlowReport(null); }}>
-        <ModalContent className="max-w-xl">
+        <ModalContent className="max-w-xl max-h-[85vh] overflow-y-auto">
           <ModalHeader>
             <ModalTitle className="flex items-center gap-2">
               <FileText size={18} className="text-cyan-400" />
-              Network Security Report
+              Network Safety Report
             </ModalTitle>
             <ModalDescription>
-              Plain-English connection summary and technical telemetry for this network flow.
+              Simple summary of this internet connection and whether it is safe for your device.
             </ModalDescription>
           </ModalHeader>
 
           {selectedFlowReport && (() => {
             const fl = selectedFlowReport;
-            const isThreat = fl.threat_intel_match || fl.severity === "high" || fl.severity === "critical";
+            const isHigh = fl.threat_intel_match || fl.severity === "high" || fl.severity === "critical";
+            const isMed = !isHigh && fl.severity === "medium";
+            const score = typeof fl.risk_score === "number" ? fl.risk_score : isHigh ? 85 : isMed ? 45 : 10;
+            const barColor = isHigh ? "bg-rose-500" : isMed ? "bg-amber-500" : "bg-emerald-500";
+            const attackLabel = (fl.attack_type || "benign").replace(/_/g, " ");
+            const plainReasons: string[] = [];
+
+            if (fl.reasons && fl.reasons.length > 0) {
+              fl.reasons.forEach((r) => {
+                const lower = r.toLowerCase();
+                if (lower.includes("port_scan")) {
+                  plainReasons.push("One computer tried connecting to many different ports rapidly, which looks like someone scanning for open doors.");
+                } else if (lower.includes("brute_force")) {
+                  plainReasons.push("Repeated login attempts were detected, which can indicate someone trying to guess a password.");
+                } else if (lower.includes("c2_backdoor") || lower.includes("4444")) {
+                  plainReasons.push("This connection used a port commonly linked to remote-control malware.");
+                } else if (lower.includes("exfiltration")) {
+                  plainReasons.push("An unusually large amount of data was sent out from this device.");
+                } else if (lower.includes("suspicious_outbound") || lower.includes("raw ip")) {
+                  plainReasons.push("This connection went directly to a numbered internet address instead of a named website.");
+                } else {
+                  plainReasons.push(r);
+                }
+              });
+            }
+            if (plainReasons.length === 0) {
+              if (isHigh) {
+                plainReasons.push(`Unusual ${attackLabel} activity was detected on ${describeServicePort(fl.destination_port)}.`);
+              } else if (isMed) {
+                plainReasons.push("This connection went directly to a numeric internet address, which should only happen for trusted apps.");
+              } else {
+                plainReasons.push(`Normal ${describeServicePort(fl.destination_port)} traffic with no signs of attack.`);
+              }
+            }
+
             return (
               <div className="space-y-4 pt-2 text-xs">
-                <div className={`p-4 rounded-xl border ${
-                  isThreat ? "bg-rose-500/10 border-rose-500/30" : "bg-emerald-500/10 border-emerald-500/30"
+                {/* Risk Score & Verdict Card */}
+                <div className={`p-4 rounded-xl border space-y-2.5 ${
+                  isHigh
+                    ? "bg-rose-500/10 border-rose-500/30"
+                    : isMed
+                    ? "bg-amber-500/10 border-amber-500/30"
+                    : "bg-emerald-500/10 border-emerald-500/30"
                 }`}>
                   <div className="flex items-center justify-between gap-2">
-                    <span className={`font-bold text-sm flex items-center gap-2 ${isThreat ? "text-rose-300" : "text-emerald-300"}`}>
-                      {isThreat ? <ShieldAlert size={16} /> : <CheckCircle2 size={16} />}
-                      {isThreat ? "Suspicious / Malicious Connection Detected" : "Safe & Verified Network Connection"}
+                    <span className={`font-bold text-sm flex items-center gap-2 ${
+                      isHigh ? "text-rose-300" : isMed ? "text-amber-300" : "text-emerald-300"
+                    }`}>
+                      {isHigh ? <ShieldAlert size={16} /> : <CheckCircle2 size={16} />}
+                      {isHigh ? "Dangerous Connection Blocked" : isMed ? "Unusual Connection — Use Caution" : "Safe & Normal Connection"}
                     </span>
-                    <span className="font-mono uppercase text-[10px] px-2 py-0.5 rounded bg-slate-950/60 text-slate-200 border border-slate-700">
-                      {fl.severity} • {fl.action}
+                    <span className="font-mono font-bold text-xs text-slate-100">
+                      Risk: {score.toFixed(0)} / 100
                     </span>
                   </div>
-                  <p className="text-slate-300 mt-1.5 leading-relaxed">
-                    {isThreat
-                      ? `CyberGuard AI flagged traffic between ${fl.source_ip} and ${fl.destination_ip}:${fl.destination_port ?? "N/A"} (${fl.protocol}) as potentially dangerous${fl.threat_intel_match ? " (matched threat intelligence feeds)" : ""}.`
-                      : `This ${fl.protocol} connection to ${fl.destination_ip}:${fl.destination_port ?? "N/A"} appears normal with no malicious threat intelligence matches.`}
+                  <div className="w-full h-2 rounded-full bg-slate-950/80 overflow-hidden">
+                    <div className={`h-full ${barColor} transition-all`} style={{ width: `${Math.min(100, Math.max(4, score))}%` }} />
+                  </div>
+                  <p className="text-slate-300 leading-relaxed">
+                    {isHigh
+                      ? "CyberGuard AI detected risky behavior in this connection and blocked it to protect your computer."
+                      : isMed
+                      ? "This connection is not confirmed dangerous, but it contacted an external numeric address directly."
+                      : "This looks like everyday safe internet activity. No threats were found."}
                   </p>
                 </div>
 
+                {/* Plain-English Connection Info */}
                 <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 space-y-2">
-                  <p className="font-bold text-slate-200">Connection Details</p>
-                  <dl className="grid grid-cols-2 gap-y-1.5 font-mono text-[11px]">
-                    <dt className="text-slate-500">Source:</dt>
-                    <dd className="text-slate-200">{fl.source_ip}:{fl.source_port ?? "N/A"}</dd>
-                    <dt className="text-slate-500">Destination:</dt>
-                    <dd className="text-cyan-300">{fl.destination_ip}:{fl.destination_port ?? "N/A"}</dd>
-                    <dt className="text-slate-500">Protocol:</dt>
-                    <dd className="text-slate-200">{fl.protocol}</dd>
-                    <dt className="text-slate-500">Rule / Service:</dt>
-                    <dd className="text-slate-300">{fl.rule || "Standard Flow Inspection"}</dd>
-                    <dt className="text-slate-500">Threat Intel Match:</dt>
-                    <dd className={fl.threat_intel_match ? "text-rose-400 font-bold" : "text-emerald-400"}>
-                      {fl.threat_intel_match ? "Yes (Flagged IP)" : "No"}
-                    </dd>
-                    <dt className="text-slate-500">Inspected At:</dt>
+                  <p className="font-bold text-slate-200">Connection Information</p>
+                  <dl className="grid grid-cols-2 gap-y-1.5 text-[11px]">
+                    <dt className="text-slate-400">From:</dt>
+                    <dd className="text-slate-200 font-medium">{describeIpLocation(fl.source_ip)}</dd>
+                    <dt className="text-slate-400">To:</dt>
+                    <dd className="text-cyan-300 font-medium">{describeIpLocation(fl.destination_ip)}</dd>
+                    <dt className="text-slate-400">Purpose / App:</dt>
+                    <dd className="text-slate-200">{describeServicePort(fl.destination_port)}</dd>
+                    <dt className="text-slate-400">Data Sent:</dt>
+                    <dd className="text-slate-300">{formatBytesFriendly(fl.bytes_sent)} ({fl.packet_count || 1} packet{(fl.packet_count || 1) > 1 ? "s" : ""})</dd>
+                    <dt className="text-slate-400">Checked At:</dt>
                     <dd className="text-slate-400">{new Date(fl.timestamp).toLocaleString()}</dd>
                   </dl>
                 </div>
 
+                {/* Why was this flagged / safe */}
                 <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 space-y-1.5">
-                  <p className="font-bold text-slate-200">What Should You Do?</p>
-                  {isThreat ? (
-                    <ul className="list-disc list-inside text-slate-300 space-y-1">
-                      <li>Do not open unknown apps or downloads running at the time of this connection.</li>
-                      <li>Keep CyberGuard AI Network Shield active to block outbound traffic to this IP.</li>
-                      <li>Run a full device and log scan to check for unauthorized background programs.</li>
-                    </ul>
+                  <p className="font-bold text-slate-200">
+                    {isHigh || isMed ? "Why was this flagged?" : "Why is this safe?"}
+                  </p>
+                  <ul className="space-y-1 text-slate-300">
+                    {plainReasons.map((reason, idx) => (
+                      <li key={idx} className="flex items-start gap-2">
+                        <span className={isHigh ? "text-rose-400" : isMed ? "text-amber-400" : "text-emerald-400"}>•</span>
+                        <span>{reason}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+
+                {/* What Should You Do */}
+                <div className="p-3.5 rounded-xl bg-emerald-500/5 border border-emerald-500/20 space-y-1.5">
+                  <p className="font-bold text-emerald-300">What should you do?</p>
+                  {isHigh ? (
+                    <ol className="list-decimal list-inside text-slate-300 space-y-1">
+                      <li>Close any unfamiliar apps or downloads you recently opened.</li>
+                      <li>Do not turn off CyberGuard AI Network Shield.</li>
+                      <li>Run a Log Scan on the Log Monitoring page to double-check your device.</li>
+                    </ol>
+                  ) : isMed ? (
+                    <ol className="list-decimal list-inside text-slate-300 space-y-1">
+                      <li>If you recognize the app you were using at this time, no action is needed.</li>
+                      <li>If you were not using any app or browser, run a quick Log Scan to check background programs.</li>
+                    </ol>
                   ) : (
-                    <p className="text-slate-400">
-                      No action needed. This connection matches normal encrypted web or system communication.
+                    <p className="text-slate-300">
+                      Nothing needed — you are safe to continue using your computer normally.
                     </p>
                   )}
                 </div>
+
+                {/* Collapsible Technical Details */}
+                <details className="p-3 rounded-xl bg-slate-950 border border-slate-800 text-[11px]">
+                  <summary className="cursor-pointer font-semibold text-slate-400 hover:text-slate-200">
+                    Technical Details (for Security Analysts)
+                  </summary>
+                  <dl className="grid grid-cols-2 gap-y-1 font-mono mt-2 pt-2 border-t border-slate-800">
+                    <dt className="text-slate-500">Protocol:</dt>
+                    <dd className="text-slate-300">{fl.protocol}</dd>
+                    <dt className="text-slate-500">Ports:</dt>
+                    <dd className="text-slate-300">{fl.source_port ?? "?"} → {fl.destination_port ?? "?"}</dd>
+                    <dt className="text-slate-500">Detection Class:</dt>
+                    <dd className="text-slate-300">{attackLabel}</dd>
+                    <dt className="text-slate-500">Action:</dt>
+                    <dd className="text-slate-300 uppercase">{fl.action}</dd>
+                  </dl>
+                </details>
 
                 <div className="flex justify-end">
                   <Button size="sm" variant="outline" onClick={() => setSelectedFlowReport(null)} className="text-xs">

@@ -66,6 +66,11 @@ class FlowRecord(BaseModel):
     action: str
     rule: Optional[str] = None
     threat_intel_match: bool = False
+    risk_score: float = 0.0
+    attack_type: str = "benign"
+    bytes_sent: int = 0
+    packet_count: int = 1
+    reasons: List[str] = Field(default_factory=list)
 
 
 class IngestFlowItem(BaseModel):
@@ -171,15 +176,39 @@ def list_network_flows(
         ).scalars().all()
     )
 
+    from app.models.finding import AgentFinding
+
+    ev_ids = [ev.id for ev in events]
+    findings_by_ev: dict[uuid.UUID, list[AgentFinding]] = {}
+    if ev_ids:
+        all_findings = list(
+            db.execute(
+                select(AgentFinding).where(AgentFinding.primary_event_id.in_(ev_ids))
+            ).scalars().all()
+        )
+        for f in all_findings:
+            if f.primary_event_id:
+                findings_by_ev.setdefault(f.primary_event_id, []).append(f)
+
     items: List[FlowRecord] = []
     for ev in events:
-        proto = "TCP"
-        if ev.normalized_payload and "protocol" in ev.normalized_payload:
-            proto = str(ev.normalized_payload["protocol"])
+        norm = ev.normalized_payload or {}
+        raw = ev.raw_payload or {}
+        proto = str(norm.get("protocol") or raw.get("protocol") or "TCP")
+        rule_name = str(norm["rule"]) if "rule" in norm else None
+        ml_threat = norm.get("ml_threat") or {}
+        ev_findings = findings_by_ev.get(ev.id, [])
 
-        rule_name = None
-        if ev.normalized_payload and "rule" in ev.normalized_payload:
-            rule_name = str(ev.normalized_payload["rule"])
+        risk_score = float(
+            ml_threat.get("risk_score")
+            or (85.0 if ev.severity == EventSeverity.HIGH else 95.0 if ev.severity == EventSeverity.CRITICAL else 45.0 if ev.severity == EventSeverity.MEDIUM else 8.0)
+        )
+        attack_type = str(ml_threat.get("attack_type") or (ev_findings[0].rule_id if ev_findings else "benign"))
+        bytes_sent = int(norm.get("bytes_sent") or raw.get("bytes_sent") or 0)
+        pkt_count = int(norm.get("packet_count") or raw.get("packet_count") or 1)
+        reasons = [str(f.title or f.description) for f in ev_findings if (f.title or f.description)]
+        if not reasons and attack_type != "benign":
+            reasons.append(f"Detected {attack_type.replace('_', ' ')} pattern on port {ev.destination_port or 'unknown'}")
 
         items.append(
             FlowRecord(
@@ -194,6 +223,11 @@ def list_network_flows(
                 action=ev.action or "allowed",
                 rule=rule_name,
                 threat_intel_match=ev.severity in [EventSeverity.HIGH, EventSeverity.CRITICAL],
+                risk_score=round(risk_score, 1),
+                attack_type=attack_type,
+                bytes_sent=bytes_sent,
+                packet_count=pkt_count,
+                reasons=reasons,
             )
         )
 
