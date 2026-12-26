@@ -61,6 +61,8 @@ interface FlowRecord {
   bytes_sent?: number;
   packet_count?: number;
   reasons?: string[];
+  source_label?: string;
+  uploaded_filename?: string | null;
 }
 
 function describeIpLocation(ip: string): string {
@@ -101,6 +103,7 @@ export default function NetworkSecurity() {
   const queryClient = useQueryClient();
   const [reDetectingFlowId, setReDetectingFlowId] = useState<string | null>(null);
   const [selectedFlowReport, setSelectedFlowReport] = useState<FlowRecord | null>(null);
+  const [sourceFilter, setSourceFilter] = useState<"all" | "uploaded" | "system">("all");
   const [showUploadModal, setShowUploadModal] = useState(false);
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [rawFlowsText, setRawFlowsText] = useState("");
@@ -335,16 +338,32 @@ export default function NetworkSecurity() {
       {/* Network Flow Inspection Card */}
       <Card className="bg-slate-900 border-slate-800">
         <CardHeader className="pb-3 border-b border-slate-800/80">
-          <CardTitle className="text-base text-slate-100 flex items-center justify-between">
-            <span className="flex items-center gap-2">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <CardTitle className="text-base text-slate-100 flex items-center gap-2">
               <Activity size={16} className="text-cyan-400" />
               Observed Network Flows &amp; Telemetry
-            </span>
-            <span className="text-xs font-medium text-emerald-400 flex items-center gap-1.5">
-              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-              Live Feed Active
-            </span>
-          </CardTitle>
+            </CardTitle>
+            <div className="flex items-center gap-2 flex-wrap">
+              {(["all", "uploaded", "system"] as const).map((tab) => (
+                <button
+                  key={tab}
+                  type="button"
+                  onClick={() => setSourceFilter(tab)}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition ${
+                    sourceFilter === tab
+                      ? "bg-cyan-500/20 text-cyan-300 border border-cyan-500/40"
+                      : "bg-slate-800/60 text-slate-400 border border-slate-800 hover:text-slate-200"
+                  }`}
+                >
+                  {tab === "all" ? "All Traffic" : tab === "uploaded" ? "Uploaded Files" : "System Sensor"}
+                </button>
+              ))}
+              <span className="text-xs font-medium text-emerald-400 flex items-center gap-1.5 ml-2">
+                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                Live Feed Active
+              </span>
+            </div>
+          </div>
         </CardHeader>
         <CardContent className="p-0">
           {isSummaryLoading || isFlowsLoading ? (
@@ -370,7 +389,15 @@ export default function NetworkSecurity() {
             </div>
           ) : (
             <div className="divide-y divide-slate-800/70">
-              {flows.map((fl) => {
+              {flows
+                .filter((fl) =>
+                  sourceFilter === "all"
+                    ? true
+                    : sourceFilter === "uploaded"
+                    ? Boolean(fl.uploaded_filename)
+                    : !fl.uploaded_filename
+                )
+                .map((fl) => {
                 const isSecureWeb = fl.destination_port === 443 || (fl.rule && fl.rule.includes("HTTPS"));
                 const isDNS = fl.destination_port === 53 || (fl.rule && fl.rule.includes("DNS"));
                 const isThreat = fl.threat_intel_match || fl.severity === "high" || fl.severity === "critical";
@@ -413,9 +440,16 @@ export default function NetworkSecurity() {
                           <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-slate-800 text-cyan-300 border border-slate-700">
                             {friendlyBadge}
                           </span>
+                          <span className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded border ${
+                            fl.uploaded_filename
+                              ? "bg-violet-500/15 text-violet-300 border-violet-500/30"
+                              : "bg-slate-800/80 text-slate-300 border-slate-700"
+                          }`}>
+                            {fl.uploaded_filename ? `Uploaded: ${fl.uploaded_filename}` : "System Sensor"}
+                          </span>
                         </div>
                         <p className="text-[11px] text-slate-400 mt-0.5">
-                          {friendlyDesc} • Inspected: {new Date(fl.timestamp).toLocaleTimeString()}
+                          {friendlyDesc} • <span className="font-mono text-slate-300">{fl.source_ip}:{fl.source_port ?? 0} → {fl.destination_ip}:{fl.destination_port ?? 0}</span> • Inspected: {new Date(fl.timestamp).toLocaleTimeString()}
                         </p>
                       </div>
                     </div>

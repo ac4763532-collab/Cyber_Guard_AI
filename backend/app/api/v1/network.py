@@ -72,6 +72,8 @@ class FlowRecord(BaseModel):
     bytes_sent: int = 0
     packet_count: int = 1
     reasons: List[str] = Field(default_factory=list)
+    source_label: str = "System Sensor"
+    uploaded_filename: Optional[str] = None
     forensics: Optional[dict[str, Any]] = None
 
 
@@ -212,6 +214,8 @@ def list_network_flows(
         reasons = [str(f.title or f.description) for f in ev_findings if (f.title or f.description)]
         if not reasons and attack_type != "benign":
             reasons.append(f"Detected {attack_type.replace('_', ' ')} pattern on port {ev.destination_port or 'unknown'}")
+        up_name = norm.get("uploaded_filename")
+        src_label = f"Uploaded: {up_name}" if up_name else "System Sensor"
 
         items.append(
             FlowRecord(
@@ -231,6 +235,8 @@ def list_network_flows(
                 bytes_sent=bytes_sent,
                 packet_count=pkt_count,
                 reasons=reasons,
+                source_label=src_label,
+                uploaded_filename=up_name,
             )
         )
 
