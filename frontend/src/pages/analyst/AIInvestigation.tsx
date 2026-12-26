@@ -966,6 +966,76 @@ export default function AIInvestigation() {
                       </div>
                     </div>
 
+                    {/* Detection Engines & Tools Used */}
+                    <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-3">
+                      <h4 className="font-bold text-slate-200 flex items-center gap-2">
+                        <Cpu size={14} className="text-emerald-400" />
+                        Detection Engines, Tools &amp; Technologies Used
+                      </h4>
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 text-[11px]">
+                        <div className="p-2.5 rounded-lg bg-slate-900 border border-slate-800">
+                          <p className="font-mono font-bold text-cyan-400">1. Telemetry Parser</p>
+                          <p className="text-slate-400 mt-0.5">
+                            python-evtx Binary XML &amp; CSV/JSON/Syslog Normalizer (`EventData` + `UserData` extraction)
+                          </p>
+                        </div>
+                        <div className="p-2.5 rounded-lg bg-slate-900 border border-slate-800">
+                          <p className="font-mono font-bold text-emerald-400">2. Threat Detection Engine</p>
+                          <p className="text-slate-400 mt-0.5">
+                            CyberGuard LogAnalysisAgent + Behavioral Anomaly &amp; Event ID Rule Engine
+                          </p>
+                        </div>
+                        <div className="p-2.5 rounded-lg bg-slate-900 border border-slate-800">
+                          <p className="font-mono font-bold text-amber-400">3. Forensic Enrichment</p>
+                          <p className="text-slate-400 mt-0.5">
+                            Windows Event Knowledge Base + MITRE ATT&amp;CK Mapper ({logForensics.analyst_view?.mitre_attack?.technique_id || "Heuristic"})
+                          </p>
+                        </div>
+                      </div>
+                      {(() => {
+                        const rawBlob = JSON.stringify(logForensics.analyst_view?.raw_payload || {}).toLowerCase();
+                        const detectedTools = [
+                          { key: "powershell", label: "PowerShell" },
+                          { key: "cmd.exe", label: "Windows Command Shell (cmd.exe)" },
+                          { key: "wevtutil", label: "wevtutil (Event Log Utility)" },
+                          { key: "mimikatz", label: "Mimikatz" },
+                          { key: "lsass", label: "LSASS Memory Access" },
+                          { key: "vssadmin", label: "vssadmin (Shadow Copy Tool)" },
+                          { key: "certutil", label: "certutil (LOLBin)" },
+                          { key: "mshta", label: "mshta (LOLBin)" },
+                          { key: "bitsadmin", label: "bitsadmin (LOLBin)" },
+                          { key: "rundll32", label: "rundll32 (LOLBin)" },
+                          { key: "regsvr32", label: "regsvr32 (LOLBin)" },
+                          { key: "schtasks", label: "schtasks (Scheduled Task)" },
+                          { key: "sc.exe", label: "sc.exe (Service Control)" },
+                          { key: "wmic", label: "WMIC" },
+                          { key: "sudo", label: "sudo (Privilege Escalation)" },
+                        ].filter((t) => rawBlob.includes(t.key));
+                        return (
+                          <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                            <span className="text-[10px] font-mono uppercase text-slate-500 mr-1">
+                              Flagged Tools / Indicators:
+                            </span>
+                            {logForensics.original_event_id && (
+                              <span className="px-2 py-0.5 rounded bg-cyan-500/10 border border-cyan-500/30 text-cyan-300 font-mono text-[10px]">
+                                Event ID {logForensics.original_event_id}
+                              </span>
+                            )}
+                            {logForensics.analyst_view?.detection_rule && (
+                              <span className="px-2 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 font-mono text-[10px]">
+                                {logForensics.analyst_view.detection_rule}
+                              </span>
+                            )}
+                            {detectedTools.map((t) => (
+                              <span key={t.key} className="px-2 py-0.5 rounded bg-rose-500/15 border border-rose-500/30 text-rose-300 font-mono text-[10px]">
+                                {t.label}
+                              </span>
+                            ))}
+                          </div>
+                        );
+                      })()}
+                    </div>
+
                     {/* Decoded Technical Properties & Recommended Actions */}
                     <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                       <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-2">
