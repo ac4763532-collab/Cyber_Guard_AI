@@ -1234,6 +1234,15 @@ def _build_pdf(report: SecurityReport, data: dict[str, Any]) -> bytes:
         ))
     story.append(Spacer(1, 20))
 
+    # Plain-English Explanation (for non-technical readers)
+    plain_intro, plain_actions = _build_plain_english_explanation(report, data)
+    story.append(Paragraph("Plain-English Security Explanation", styles["CGHeading"]))
+    story.append(Paragraph(_escape_xml(plain_intro), styles["CGBody"]))
+    story.append(Spacer(1, 6))
+    for action in plain_actions:
+        story.append(Paragraph(f"• {_escape_xml(action)}", styles["CGBody"]))
+    story.append(Spacer(1, 12))
+
     # Summary
     summary = data.get("summary")
     if summary:
@@ -1273,6 +1282,77 @@ def _build_pdf(report: SecurityReport, data: dict[str, Any]) -> bytes:
     data["page_count"] = page_count
 
     return pdf_bytes
+
+
+def _build_plain_english_explanation(
+    report: SecurityReport,
+    data: dict[str, Any],
+) -> tuple[str, list[str]]:
+    """Generate a clear, non-technical explanation and action steps for any report."""
+    if "incident" in data:
+        inc = data["incident"]
+        sev = str(inc.get("severity", "medium")).lower()
+        status_txt = str(inc.get("status", "open")).replace("_", " ")
+        intro = (
+            f"CyberGuard AI investigated a {sev}-priority security incident titled "
+            f"'{inc.get('title', 'Security Incident')}'. Its current status is {status_txt}. "
+            f"This means our automated monitors spotted unusual activity that needed review."
+        )
+        actions = [
+            "Review any unfamiliar logins, emails, or downloads around the time of this incident.",
+            "Keep CyberGuard AI protection enabled and change passwords if your account was involved.",
+            "Contact your security analyst if you did not recognize the listed activity.",
+        ]
+        return intro, actions
+
+    if "counts" in data:
+        counts = data.get("counts") or {}
+        events_n = int(counts.get("events", 0))
+        alerts_n = int(counts.get("alerts", 0))
+        findings_n = int(counts.get("findings", 0))
+        if alerts_n == 0 and findings_n == 0:
+            intro = (
+                f"Good news: CyberGuard AI checked {events_n} security activity records during this period "
+                f"and did not find any active threats or dangerous behavior. Your emails, logs, and network look healthy."
+            )
+            actions = [
+                "No urgent action is needed right now — your protection is working normally.",
+                "Continue scanning suspicious emails, logs, or network files whenever you receive them.",
+            ]
+        else:
+            intro = (
+                f"CyberGuard AI reviewed {events_n} activity records and flagged {alerts_n} security alert(s) "
+                f"and {findings_n} suspicious finding(s). These are items where CyberGuard AI noticed risky or "
+                f"unusual behavior (such as phishing links, failed logins, or suspicious connections) and stepped in to protect you."
+            )
+            actions = [
+                "Open your CyberGuard AI Alerts or Correlated Attack Chains panel to review the flagged items.",
+                "Do not click links or open attachments from unknown senders.",
+                "Share any suspicious email, log, or network report with a Security Analyst if you want a deeper check.",
+            ]
+        return intro, actions
+
+    if "risk_score" in data:
+        score = data.get("risk_score", 0)
+        intro = (
+            f"Your organization's overall security risk score is {score}/100. "
+            f"A lower score means fewer active threats and stronger protection across your team's devices and accounts."
+        )
+        actions = [
+            "Focus first on any High or Critical alerts shown below.",
+            "Make sure all team devices remain enrolled and updated.",
+        ]
+        return intro, actions
+
+    intro = (
+        "This report summarizes the security checks performed by CyberGuard AI across your workspace, "
+        "written so both everyday users and security analysts can understand what happened."
+    )
+    actions = [
+        "Review the summary and findings below.",
+        "Reach out to a Security Analyst through CyberGuard AI if anything looks unfamiliar.",
+    ]
+    return intro, actions
 
 
 def _pdf_add_incident_sections(
@@ -1793,6 +1873,7 @@ def prepare_download(
     actor: User,
     report: SecurityReport,
     request: Any | None = None,
+    requested_format: str | None = None,
 ) -> ReportDownloadResult:
     """
     Prepare the file for download. Verifies integrity and records the
@@ -1828,7 +1909,22 @@ def prepare_download(
             details={"status": report.generation_status.value},
         )
 
-    # ── Read file (regenerate if ephemeral disk was cleared, e.g. Render restart)
+    # ── Read file (or convert to PDF on demand / regenerate if disk cleared)
+    if requested_format == "pdf" and report.report_format != "pdf":
+        data = _fetch_report_data(db, report)
+        file_bytes = _build_pdf(report, data)
+        computed_hash = _compute_sha256(file_bytes)
+        report.record_download()
+        db.flush()
+        return ReportDownloadResult(
+            file_bytes=file_bytes,
+            report_format="pdf",
+            mime_type="application/pdf",
+            title=report.title,
+            content_hash=computed_hash,
+            verified=True,
+        )
+
     path = report.get_storage_path()
     if not path.exists() or not path.is_file():
         data = _fetch_report_data(db, report)

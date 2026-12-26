@@ -379,11 +379,12 @@ def download_report(
     report_id: uuid.UUID,
     current_user: CurrentActiveUser,
     db: DBDep,
+    format: str | None = Query(default=None, description="Optional target format (e.g. 'pdf')"),
 ) -> Response:
     report = report_service.get_by_id(db, report_id)
 
     result = report_service.prepare_download(
-        db, actor=current_user, report=report,
+        db, actor=current_user, report=report, requested_format=format,
     )
     db.commit()
 

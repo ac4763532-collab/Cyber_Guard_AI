@@ -72,12 +72,11 @@ export default function AnalystReports() {
 
   const handleDownload = async (report: ReportItem) => {
     try {
-      const fmt = report.report_format || report.format || "pdf";
-      const res = await api.get(`/reports/${report.id}/download`, { responseType: "blob" });
-      const url = window.URL.createObjectURL(new Blob([res.data]));
+      const res = await api.get(`/reports/${report.id}/download?format=pdf`, { responseType: "blob" });
+      const url = window.URL.createObjectURL(new Blob([res.data], { type: "application/pdf" }));
       const a = document.createElement("a");
       a.href = url;
-      a.download = `${report.title.replace(/[^a-z0-9_-]+/gi, "_")}.${fmt}`;
+      a.download = `${report.title.replace(/[^a-z0-9_-]+/gi, "_")}.pdf`;
       document.body.appendChild(a);
       a.click();
       a.remove();

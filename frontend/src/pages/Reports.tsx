@@ -97,21 +97,20 @@ export default function Reports() {
   // ── Download Handler ──────────────────────────────────────────────────
   const handleDownload = async (report: SecurityReport) => {
     try {
-      toast.info("Starting download...");
+      toast.info("Starting PDF download...");
       
-      // Fetch the file as a Blob using the Axios instance (so it carries the JWT)
-      const response = await api.get(`/reports/${report.id}/download`, {
+      // Fetch the file as a PDF Blob using the Axios instance (so it carries the JWT)
+      const response = await api.get(`/reports/${report.id}/download?format=pdf`, {
         responseType: "blob",
       });
 
       // Create a temporary URL for the Blob
-      const url = window.URL.createObjectURL(new Blob([response.data]));
+      const url = window.URL.createObjectURL(new Blob([response.data], { type: "application/pdf" }));
       const link = document.createElement("a");
       link.href = url;
       
-      // Set the filename
-      const extension = report.report_format;
-      const filename = `${report.title.replace(/[^a-z0-9]/gi, "_").toLowerCase()}.${extension}`;
+      // Always save as PDF
+      const filename = `${report.title.replace(/[^a-z0-9]/gi, "_").toLowerCase()}.pdf`;
       link.setAttribute("download", filename);
       
       document.body.appendChild(link);

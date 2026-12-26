@@ -42,3 +42,24 @@ def test_request_and_download_pdf_report(client, db_session):
     )
     assert dl_resp.status_code == 200
     assert dl_resp.content[:4] == b"%PDF"
+
+    # CSV report downloaded with ?format=pdf should also stream valid PDF
+    csv_resp = client.post(
+        "/api/v1/reports",
+        headers=headers,
+        json={
+            "title": "Daily CSV Summary",
+            "report_type": "daily",
+            "report_format": "csv",
+            "scope_type": "workspace",
+            "sections": [],
+        },
+    )
+    assert csv_resp.status_code == 201, csv_resp.text
+    csv_id = csv_resp.json()["id"]
+    pdf_dl = client.get(
+        f"/api/v1/reports/{csv_id}/download?format=pdf",
+        headers=headers,
+    )
+    assert pdf_dl.status_code == 200
+    assert pdf_dl.content[:4] == b"%PDF"
