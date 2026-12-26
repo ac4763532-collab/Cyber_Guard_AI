@@ -522,7 +522,7 @@ class MLSecurityEngine:
         risk_score = 10
         confidence = 0.90
 
-        c2_ports = {4444, 1337, 31337, 5555, 6667, 9001, 9050, 12345}
+        c2_ports = {23, 1080, 1337, 4444, 4445, 5555, 5900, 6666, 6667, 6668, 6669, 7777, 8081, 9001, 9050, 9999, 12345, 31337}
         benign_service_ports = {53, 67, 68, 80, 123, 443, 587, 993, 995, 8080, 8443}
 
         if dst_port in c2_ports:
@@ -531,7 +531,7 @@ class MLSecurityEngine:
         elif src_bytes > 5_000_000:
             attack_type, risk_level, risk_score = ("data_exfiltration", "critical", 92)
             confidence = 0.91
-        elif dst_port in (22, 23, 3389, 445) and packet_count >= 15:
+        elif dst_port in (22, 135, 139, 445, 3389) and packet_count >= 15:
             attack_type, risk_level, risk_score = ("brute_force", "high", 84)
             confidence = 0.87
         elif dst_port in benign_service_ports and src_bytes < 5_000_000:

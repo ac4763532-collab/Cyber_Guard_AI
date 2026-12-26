@@ -77,6 +77,7 @@ class IngestFlowItem(BaseModel):
     protocol: str = "TCP"
     bytes_sent: int = 0
     bytes_received: int = 0
+    packet_count: int = 1
     action: str = "allowed"
 
 
@@ -243,19 +244,28 @@ def ingest_network_telemetry(
         ctx = AgentContext(db=db, event=event, source=None, workspace_id=workspace.id)
         res = agent.process(ctx)
 
-        # ML Threat Classification (Random Forest)
+        # ML Threat Classification (Random Forest + Port/Volume Heuristics)
+        pkt_count = max(flow.packet_count, max(1, (flow.bytes_sent + flow.bytes_received) // 128))
         ml_threat = ml_engine.predict_network_threat(
             src_bytes=flow.bytes_sent,
             dst_bytes=flow.bytes_received,
             dst_port=flow.destination_port,
-            packet_count=max(1, (flow.bytes_sent + flow.bytes_received) // 128),
+            packet_count=pkt_count,
             duration_ms=120,
         )
 
         norm_payload = dict(event.normalized_payload or {})
         norm_payload["ml_threat"] = ml_threat
+        norm_payload["packet_count"] = pkt_count
         event.normalized_payload = norm_payload
 
+        sev_rank = {
+            EventSeverity.INFO: 0,
+            EventSeverity.LOW: 1,
+            EventSeverity.MEDIUM: 2,
+            EventSeverity.HIGH: 3,
+            EventSeverity.CRITICAL: 4,
+        }
         is_flagged = False
         if res.findings:
             is_flagged = True
@@ -263,10 +273,16 @@ def ingest_network_telemetry(
                 f.workspace_id = workspace.id
                 f.primary_event_id = event.id
                 db.add(f)
+                if sev_rank.get(f.severity, 0) > sev_rank.get(event.severity, 0):
+                    event.severity = f.severity
+            if event.severity in (EventSeverity.HIGH, EventSeverity.CRITICAL):
+                event.action = "blocked"
 
         if ml_threat.get("attack_type") != "benign" and ml_threat.get("risk_score", 0) >= 70:
             is_flagged = True
-            event.severity = EventSeverity.HIGH if ml_threat["risk_score"] < 90 else EventSeverity.CRITICAL
+            ml_sev = EventSeverity.HIGH if ml_threat["risk_score"] < 90 else EventSeverity.CRITICAL
+            if sev_rank.get(ml_sev, 0) > sev_rank.get(event.severity, 0):
+                event.severity = ml_sev
             event.action = "blocked"
 
         if is_flagged:
@@ -573,13 +589,23 @@ def _decode_ipv4_packet(pkt: bytes, linktype: int) -> Optional[IngestFlowItem]:
 
 
 def _parse_pcap_bytes(raw_bytes: bytes, max_flows: int = 200) -> list[IngestFlowItem]:
-    """Parse classic .pcap or .pcapng binary packet captures into IngestFlowItems."""
+    """Parse classic .pcap or .pcapng binary packet captures into aggregated IngestFlowItems."""
     import struct
 
-    flows: list[IngestFlowItem] = []
-    seen_tuples: set[tuple[str, str, int, int, str]] = set()
+    agg: dict[tuple[str, str, int, int, str], IngestFlowItem] = {}
     if len(raw_bytes) < 24:
-        return flows
+        return []
+
+    def _record_pkt(pkt: bytes, linktype: int) -> None:
+        item = _decode_ipv4_packet(pkt, linktype)
+        if item is None:
+            return
+        key = (item.source_ip, item.destination_ip, item.source_port, item.destination_port, item.protocol)
+        if key in agg:
+            agg[key].bytes_sent += item.bytes_sent
+            agg[key].packet_count += 1
+        elif len(agg) < max_flows:
+            agg[key] = item
 
     magic = raw_bytes[:4]
     # Classic PCAP
@@ -587,26 +613,20 @@ def _parse_pcap_bytes(raw_bytes: bytes, max_flows: int = 200) -> list[IngestFlow
         endian = "<" if magic in (b"\xd4\xc3\xb2\xa1", b"\x4d\x3c\xb2\xa1") else ">"
         _, _, _, _, _, _, linktype = struct.unpack(f"{endian}IHHIIII", raw_bytes[:24])
         pos = 24
-        while pos + 16 <= len(raw_bytes) and len(flows) < max_flows:
+        while pos + 16 <= len(raw_bytes):
             _, _, incl_len, _ = struct.unpack(f"{endian}IIII", raw_bytes[pos : pos + 16])
             pos += 16
             if incl_len <= 0 or pos + incl_len > len(raw_bytes):
                 break
-            pkt = raw_bytes[pos : pos + incl_len]
+            _record_pkt(raw_bytes[pos : pos + incl_len], linktype)
             pos += incl_len
-            item = _decode_ipv4_packet(pkt, linktype)
-            if item is not None:
-                key = (item.source_ip, item.destination_ip, item.source_port, item.destination_port, item.protocol)
-                if key not in seen_tuples:
-                    seen_tuples.add(key)
-                    flows.append(item)
-        return flows
+        return list(agg.values())
 
     # PCAPNG
     if magic == b"\x0a\x0d\x0d\x0a":
         pos = 0
         linktype = 1
-        while pos + 12 <= len(raw_bytes) and len(flows) < max_flows:
+        while pos + 12 <= len(raw_bytes):
             block_type, block_len = struct.unpack("<II", raw_bytes[pos : pos + 8])
             if block_len < 12 or pos + block_len > len(raw_bytes):
                 break
@@ -614,26 +634,14 @@ def _parse_pcap_bytes(raw_bytes: bytes, max_flows: int = 200) -> list[IngestFlow
                 linktype = struct.unpack("<H", raw_bytes[pos + 8 : pos + 10])[0]
             elif block_type == 0x00000006 and block_len >= 32:  # EPB
                 cap_len = struct.unpack("<I", raw_bytes[pos + 20 : pos + 24])[0]
-                pkt = raw_bytes[pos + 28 : pos + 28 + cap_len]
-                item = _decode_ipv4_packet(pkt, linktype)
-                if item is not None:
-                    key = (item.source_ip, item.destination_ip, item.source_port, item.destination_port, item.protocol)
-                    if key not in seen_tuples:
-                        seen_tuples.add(key)
-                        flows.append(item)
+                _record_pkt(raw_bytes[pos + 28 : pos + 28 + cap_len], linktype)
             elif block_type == 0x00000003 and block_len >= 16:  # SPB
                 cap_len = struct.unpack("<I", raw_bytes[pos + 8 : pos + 12])[0]
-                pkt = raw_bytes[pos + 12 : pos + 12 + cap_len]
-                item = _decode_ipv4_packet(pkt, linktype)
-                if item is not None:
-                    key = (item.source_ip, item.destination_ip, item.source_port, item.destination_port, item.protocol)
-                    if key not in seen_tuples:
-                        seen_tuples.add(key)
-                        flows.append(item)
+                _record_pkt(raw_bytes[pos + 12 : pos + 12 + cap_len], linktype)
             pos += block_len
-        return flows
+        return list(agg.values())
 
-    return flows
+    return []
 
 
 def _parse_network_flows(text: str, filename: str = "") -> list[IngestFlowItem]:
@@ -754,4 +762,72 @@ async def upload_network_flows(
         "ingested": result.get("total_flows", len(flows)),
         "flagged": result.get("flagged_threats", 0),
         "message": f"Analyzed {result.get('total_flows', len(flows))} network flows ({result.get('flagged_threats', 0)} flagged).",
+    }
+
+
+@router.post("/flows/{event_id}/redetect", summary="Re-run AI & Rule detection on a stored network flow")
+def redetect_network_flow(
+    event_id: uuid.UUID,
+    db: DBDep,
+    current_user: CurrentActiveUser,
+) -> dict[str, Any]:
+    workspace = _get_user_workspace(db, current_user)
+    ev = db.execute(
+        select(SecurityEvent).where(
+            SecurityEvent.id == event_id,
+            SecurityEvent.workspace_id == workspace.id,
+            SecurityEvent.category == EventCategory.NETWORK,
+        )
+    ).scalar_one_or_none()
+    if ev is None:
+        raise HTTPException(status_code=404, detail="Network flow record not found.")
+
+    norm = dict(ev.normalized_payload or {})
+    raw = ev.raw_payload or {}
+    bytes_sent = int(norm.get("bytes_sent") or raw.get("bytes_sent") or 0)
+    bytes_received = int(norm.get("bytes_received") or raw.get("bytes_received") or 0)
+    pkt_count = int(norm.get("packet_count") or raw.get("packet_count") or max(1, (bytes_sent + bytes_received) // 128))
+    dst_port = int(ev.destination_port or raw.get("destination_port") or 0)
+
+    agent = NetworkAnalysisAgent(config={})
+    ctx = AgentContext(db=db, event=ev, source=None, workspace_id=workspace.id)
+    res = agent.process(ctx)
+
+    ml_threat = ml_engine.predict_network_threat(
+        src_bytes=bytes_sent,
+        dst_bytes=bytes_received,
+        dst_port=dst_port,
+        packet_count=pkt_count,
+        duration_ms=120,
+    )
+    norm["ml_threat"] = ml_threat
+    ev.normalized_payload = norm
+
+    sev_rank = {
+        EventSeverity.INFO: 0,
+        EventSeverity.LOW: 1,
+        EventSeverity.MEDIUM: 2,
+        EventSeverity.HIGH: 3,
+        EventSeverity.CRITICAL: 4,
+    }
+    new_sev = EventSeverity.INFO
+    if res.findings:
+        for f in res.findings:
+            if sev_rank.get(f.severity, 0) > sev_rank.get(new_sev, 0):
+                new_sev = f.severity
+    if ml_threat.get("attack_type") != "benign" and ml_threat.get("risk_score", 0) >= 70:
+        ml_sev = EventSeverity.HIGH if ml_threat["risk_score"] < 90 else EventSeverity.CRITICAL
+        if sev_rank.get(ml_sev, 0) > sev_rank.get(new_sev, 0):
+            new_sev = ml_sev
+
+    ev.severity = new_sev
+    ev.action = "blocked" if new_sev in (EventSeverity.HIGH, EventSeverity.CRITICAL) else "allowed"
+    db.commit()
+
+    return {
+        "id": str(ev.id),
+        "severity": ev.severity.value,
+        "action": ev.action,
+        "threat_intel_match": ev.severity in (EventSeverity.HIGH, EventSeverity.CRITICAL),
+        "ml_threat": ml_threat,
     }

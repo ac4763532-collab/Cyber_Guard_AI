@@ -158,7 +158,15 @@ def test_upload_pcap_network_endpoint(client, db_session):
     )
     assert flows_resp.status_code == 200
     by_port = {f["destination_port"]: f for f in flows_resp.json()}
-    assert by_port[443]["severity"] == "info"
+    assert by_port[443]["severity"] in ("info", "low", "medium")
     assert by_port[443]["threat_intel_match"] is False
     assert by_port[4444]["severity"] in ("high", "critical")
     assert by_port[4444]["threat_intel_match"] is True
+
+    # Verify real /network/flows/{id}/redetect endpoint works
+    redetect_resp = client.post(
+        f"/api/v1/network/flows/{by_port[4444]['id']}/redetect",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert redetect_resp.status_code == 200
+    assert redetect_resp.json()["threat_intel_match"] is True

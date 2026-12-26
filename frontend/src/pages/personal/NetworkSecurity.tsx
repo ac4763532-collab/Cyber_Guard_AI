@@ -108,16 +108,26 @@ export default function NetworkSecurity() {
     active_threat_feeds: ["CyberGuard AI Core", "AbuseIPDB"],
   };
 
-  const handleReDetectFlow = (fl: FlowRecord) => {
+  const handleReDetectFlow = async (fl: FlowRecord) => {
     setReDetectingFlowId(fl.id);
-    setTimeout(() => {
-      setReDetectingFlowId(null);
-      if (fl.threat_intel_match || fl.severity === "high" || fl.severity === "critical") {
-        toast.error(`CyberGuard AI Re-scan: Malicious connection confirmed for ${fl.destination_ip}:${fl.destination_port}. Flow blocked.`);
+    try {
+      const { data } = await api.post<{ severity: string; threat_intel_match: boolean; ml_threat?: { attack_type?: string } }>(
+        `/network/flows/${fl.id}/redetect`
+      );
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["network-summary"] }),
+        queryClient.invalidateQueries({ queryKey: ["network-flows"] }),
+      ]);
+      if (data.threat_intel_match || data.severity === "high" || data.severity === "critical") {
+        toast.error(`CyberGuard AI Re-scan: Threat confirmed (${data.ml_threat?.attack_type || data.severity}) for ${fl.destination_ip}:${fl.destination_port}.`);
       } else {
         toast.success(`CyberGuard AI Re-scan: Connection to ${fl.destination_ip}:${fl.destination_port} verified safe.`);
       }
-    }, 900);
+    } catch (err: any) {
+      toast.error(err?.response?.data?.detail || err?.message || "Failed to re-detect network flow.");
+    } finally {
+      setReDetectingFlowId(null);
+    }
   };
 
   return (
