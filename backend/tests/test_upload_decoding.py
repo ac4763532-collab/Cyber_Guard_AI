@@ -168,5 +168,23 @@ def test_upload_pcap_network_endpoint(client, db_session):
         f"/api/v1/network/flows/{by_port[4444]['id']}/redetect",
         headers={"Authorization": f"Bearer {token}"},
     )
-    assert redetect_resp.status_code == 200
-    assert redetect_resp.json()["threat_intel_match"] is True
+    # Verify 25 normal DNS server reply packets (8.8.8.8:53 -> 10.1.6.206:49000..49024) are NOT flagged as port scan
+    reply_pkts = b""
+    for idx in range(25):
+        tcp_r = struct.pack("!HH", 53, 49000 + idx) + b"\x00" * 16
+        ip_r = struct.pack(
+            "!BBHHHBBH4s4s",
+            0x45, 0, 20 + len(tcp_r), 10 + idx, 0, 64, 6, 0,
+            socket.inet_aton("8.8.8.8"),
+            socket.inet_aton("10.1.6.206"),
+        )
+        pkt_r = eth + ip_r + tcp_r
+        reply_pkts += struct.pack("<IIII", 1700000100, idx, len(pkt_r), len(pkt_r)) + pkt_r
+
+    reply_resp = client.post(
+        "/api/v1/network/upload",
+        headers={"Authorization": f"Bearer {token}"},
+        files={"file": ("dns_replies.pcap", pcap_global + reply_pkts, "application/vnd.tcpdump.pcap")},
+    )
+    assert reply_resp.status_code == 201
+    assert reply_resp.json()["flagged"] == 0

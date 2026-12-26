@@ -87,6 +87,22 @@ def _shannon_entropy(s: str) -> float:
     return entropy
 
 
+def _is_private_ip(host: str | None) -> bool:
+    """True if host is a private/loopback IPv4 address (RFC1918 / localhost)."""
+    if not host:
+        return False
+    if host.startswith(("10.", "192.168.", "127.")):
+        return True
+    if host.startswith("172."):
+        parts = host.split(".")
+        if len(parts) == 4 and parts[1].isdigit() and 16 <= int(parts[1]) <= 31:
+            return True
+    return False
+
+
+_SERVER_REPLY_PORTS = frozenset({53, 80, 123, 443, 8080, 8443})
+
+
 def _is_raw_ip(host: str | None) -> bool:
     """True if the string looks like an IPv4/IPv6 literal."""
     if not host:
@@ -120,6 +136,14 @@ class PortScanRule(BaseRule):
 
         # Only network events with a source IP and destination port
         if not event.source_ip or event.destination_port is None:
+            return None
+
+        # Ignore server-reply traffic (e.g. DNS 53 / HTTPS 443 replying to ephemeral client ports)
+        if (
+            event.source_port in _SERVER_REPLY_PORTS
+            and event.destination_port >= 1024
+            and _is_private_ip(event.destination_ip)
+        ):
             return None
 
         cutoff = event.event_time - timedelta(seconds=self._window_seconds)
@@ -412,8 +436,8 @@ class SuspiciousOutboundRule(BaseRule):
 
         reasons: list[str] = []
 
-        # Destination raw IP
-        if event.destination_ip and not event.domain:
+        # Destination raw IP (skip private/local IPs — inbound return traffic to your own device)
+        if event.destination_ip and not event.domain and not _is_private_ip(event.destination_ip):
             if _is_raw_ip(event.destination_ip):
                 reasons.append("raw_ip_destination")
 
