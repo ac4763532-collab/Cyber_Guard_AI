@@ -211,6 +211,8 @@ export default function AIInvestigation() {
     data: logForensics,
     isLoading: loadingLogForensics,
     isFetching: fetchingLogForensics,
+    isError: isLogForensicsError,
+    error: logForensicsError,
     refetch: refetchLogForensics,
   } = useQuery<EventExplanationResponse | null>({
     queryKey: ["analyst-workbench-log-forensics", logEventId],
@@ -799,9 +801,29 @@ export default function AIInvestigation() {
               </CardHeader>
 
               <CardContent className="p-5 space-y-5 text-xs">
-                {loadingLogForensics || !logForensics ? (
+                {loadingLogForensics ? (
                   <div className="py-10 text-center">
                     <Spinner label="Loading technical log & auth forensics..." />
+                  </div>
+                ) : isLogForensicsError || !logForensics ? (
+                  <div className="p-6 rounded-xl bg-rose-500/10 border border-rose-500/30 text-center space-y-2">
+                    <p className="text-rose-300 font-semibold">
+                      Could not load forensic explanation for this log event.
+                    </p>
+                    <p className="text-[11px] text-rose-200/80 font-mono">
+                      {(logForensicsError as any)?.response?.data?.detail ||
+                        (logForensicsError as any)?.response?.data?.error?.message ||
+                        (logForensicsError as any)?.message ||
+                        "Unknown error"}
+                    </p>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => refetchLogForensics()}
+                      className="border-rose-500/40 text-rose-200 hover:bg-rose-500/20 text-xs"
+                    >
+                      Retry
+                    </Button>
                   </div>
                 ) : (
                   <>

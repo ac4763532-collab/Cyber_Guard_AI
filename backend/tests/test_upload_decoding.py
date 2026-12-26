@@ -88,3 +88,11 @@ def test_upload_zipped_csv_logs_endpoint(client, db_session):
     )
     assert case_resp.status_code == 201, f"Unexpected {case_resp.status_code}: {case_resp.text}"
     assert case_resp.json()["case_number"].startswith("CG-")
+
+    # Verify analyst can fetch /events/{ev_id}/explanation for the shared log event
+    exp_resp = client.get(
+        f"/api/v1/events/{ev_id}/explanation",
+        headers={"Authorization": f"Bearer {analyst_token}"},
+    )
+    assert exp_resp.status_code == 200, f"Unexpected {exp_resp.status_code}: {exp_resp.text}"
+    assert exp_resp.json()["event_id"] == ev_id

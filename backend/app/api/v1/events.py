@@ -362,9 +362,37 @@ def get_event(
             details={"event_id": str(event_id)},
         )
 
-    authorization.check_permission(
-        db, current_user, "event:read", workspace_id=event.workspace_id,
-    )
+    try:
+        authorization.check_permission(
+            db, current_user, "event:read", workspace_id=event.workspace_id,
+        )
+    except Exception:
+        from sqlalchemy import or_
+        from app.models.direct_message import DirectMessage
+        from app.models.case import SecurityCase
+
+        is_shared_dm = db.execute(
+            select(DirectMessage.id).where(
+                or_(
+                    DirectMessage.recipient_id == current_user.id,
+                    DirectMessage.sender_id == current_user.id,
+                ),
+                DirectMessage.body.contains(str(event_id)),
+            ).limit(1)
+        ).scalar_one_or_none() is not None
+
+        has_assigned_case = False
+        if not is_shared_dm:
+            cases = db.execute(
+                select(SecurityCase.context).where(SecurityCase.assigned_to_id == current_user.id)
+            ).scalars().all()
+            has_assigned_case = any(
+                isinstance(ctx, dict) and (ctx.get("log_event_id") == str(event_id) or ctx.get("email_event_id") == str(event_id) or ctx.get("network_event_id") == str(event_id))
+                for ctx in cases
+            )
+
+        if not (is_shared_dm or has_assigned_case):
+            raise
 
     return EventRead.model_validate(event)
 
@@ -397,9 +425,37 @@ def get_event_explanation(
             details={"event_id": str(event_id)},
         )
 
-    authorization.check_permission(
-        db, current_user, "event:read", workspace_id=event.workspace_id,
-    )
+    try:
+        authorization.check_permission(
+            db, current_user, "event:read", workspace_id=event.workspace_id,
+        )
+    except Exception:
+        from sqlalchemy import or_
+        from app.models.direct_message import DirectMessage
+        from app.models.case import SecurityCase
+
+        is_shared_dm = db.execute(
+            select(DirectMessage.id).where(
+                or_(
+                    DirectMessage.recipient_id == current_user.id,
+                    DirectMessage.sender_id == current_user.id,
+                ),
+                DirectMessage.body.contains(str(event_id)),
+            ).limit(1)
+        ).scalar_one_or_none() is not None
+
+        has_assigned_case = False
+        if not is_shared_dm:
+            cases = db.execute(
+                select(SecurityCase.context).where(SecurityCase.assigned_to_id == current_user.id)
+            ).scalars().all()
+            has_assigned_case = any(
+                isinstance(ctx, dict) and (ctx.get("log_event_id") == str(event_id) or ctx.get("email_event_id") == str(event_id) or ctx.get("network_event_id") == str(event_id))
+                for ctx in cases
+            )
+
+        if not (is_shared_dm or has_assigned_case):
+            raise
 
     from app.services.windows_event_explainer import explain_security_event
     return explain_security_event(db, event)
