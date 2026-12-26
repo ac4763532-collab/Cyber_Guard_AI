@@ -98,29 +98,65 @@ def lookup_ip_geo(ip: Optional[str]) -> dict[str, Any]:
         "longitude": None,
         "map_url": None,
     }
-    try:
-        req = Request(f"https://ipwho.is/{clean_ip}", headers={"User-Agent": "CyberGuardAI/1.0"})
-        with urlopen(req, timeout=2.5) as resp:
-            data = json.loads(resp.read().decode("utf-8", errors="replace"))
-        if data.get("success", True) is not False and data.get("latitude") is not None:
-            lat = float(data["latitude"])
-            lon = float(data["longitude"])
-            conn = data.get("connection") or {}
-            result.update({
-                "country": data.get("country") or "Unknown",
-                "country_code": data.get("country_code") or "",
-                "city": data.get("city") or "Unknown",
-                "region": data.get("region") or "",
-                "isp": conn.get("isp") or conn.get("org") or "Unknown",
-                "asn": str(conn.get("asn") or ""),
-                "latitude": lat,
-                "longitude": lon,
-                "map_url": f"https://www.google.com/maps?q={lat},{lon}",
-            })
-    except Exception:
-        pass
 
-    _GEO_CACHE[clean_ip] = result
+    providers = [
+        ("ipapi", f"https://ipapi.co/{clean_ip}/json/"),
+        ("ipwho", f"https://ipwho.is/{clean_ip}"),
+        ("ip-api", f"http://ip-api.com/json/{clean_ip}"),
+    ]
+    for kind, url in providers:
+        try:
+            req = Request(url, headers={"User-Agent": "CyberGuardAI/1.0"})
+            with urlopen(req, timeout=3.0) as resp:
+                data = json.loads(resp.read().decode("utf-8", errors="replace"))
+            if kind == "ipapi" and data.get("latitude") is not None:
+                lat, lon = float(data["latitude"]), float(data["longitude"])
+                result.update({
+                    "country": data.get("country_name") or data.get("country") or "Unknown",
+                    "country_code": data.get("country_code") or "",
+                    "city": data.get("city") or "Unknown",
+                    "region": data.get("region") or "",
+                    "isp": data.get("org") or "Unknown",
+                    "asn": str(data.get("asn") or ""),
+                    "latitude": lat,
+                    "longitude": lon,
+                    "map_url": f"https://www.google.com/maps?q={lat},{lon}",
+                })
+                break
+            elif kind == "ipwho" and data.get("success", True) is not False and data.get("latitude") is not None:
+                lat, lon = float(data["latitude"]), float(data["longitude"])
+                conn = data.get("connection") or {}
+                result.update({
+                    "country": data.get("country") or "Unknown",
+                    "country_code": data.get("country_code") or "",
+                    "city": data.get("city") or "Unknown",
+                    "region": data.get("region") or "",
+                    "isp": conn.get("isp") or conn.get("org") or "Unknown",
+                    "asn": str(conn.get("asn") or ""),
+                    "latitude": lat,
+                    "longitude": lon,
+                    "map_url": f"https://www.google.com/maps?q={lat},{lon}",
+                })
+                break
+            elif kind == "ip-api" and data.get("status") == "success" and data.get("lat") is not None:
+                lat, lon = float(data["lat"]), float(data["lon"])
+                result.update({
+                    "country": data.get("country") or "Unknown",
+                    "country_code": data.get("countryCode") or "",
+                    "city": data.get("city") or "Unknown",
+                    "region": data.get("regionName") or "",
+                    "isp": data.get("isp") or data.get("org") or "Unknown",
+                    "asn": str(data.get("as") or ""),
+                    "latitude": lat,
+                    "longitude": lon,
+                    "map_url": f"https://www.google.com/maps?q={lat},{lon}",
+                })
+                break
+        except Exception:
+            continue
+
+    if result["latitude"] is not None:
+        _GEO_CACHE[clean_ip] = result
     return result
 
 

@@ -1320,7 +1320,9 @@ export default function AIInvestigation() {
                               </div>
                             ) : (
                               <div className="h-44 rounded-lg border border-slate-800 bg-slate-900 flex items-center justify-center text-slate-500 text-[11px] font-mono text-center px-4">
-                                Private/LAN IP address — external geographic coordinates do not apply to local subnet traffic.
+                                {srcGeo.is_private === false || dstGeo.is_private === false
+                                  ? "GeoIP coordinates unavailable for this public IP (click Run Deep Re-Investigation or refresh)."
+                                  : "Private/LAN IP address — external geographic coordinates do not apply to local subnet traffic."}
                               </div>
                             )}
                           </div>
