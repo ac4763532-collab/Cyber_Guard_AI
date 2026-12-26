@@ -116,19 +116,33 @@ def test_upload_pcap_network_endpoint(client, db_session):
         extra_claims={"role": "individual", "public_user_id": user.public_user_id},
     )
 
-    # Build minimal classic PCAP with 1 Ethernet + IPv4 + TCP packet (port 4444 suspicious)
+    # Build classic PCAP with 2 packets: 1 benign HTTPS (443) + 1 C2 (4444)
     eth = b"\x00" * 12 + struct.pack("!H", 0x0800)
-    tcp = struct.pack("!HH", 54321, 4444) + b"\x00" * 16
-    ip = struct.pack(
+
+    tcp_benign = struct.pack("!HH", 54321, 443) + b"\x00" * 16
+    ip_benign = struct.pack(
         "!BBHHHBBH4s4s",
-        0x45, 0, 20 + len(tcp), 1, 0, 64, 6, 0,
+        0x45, 0, 20 + len(tcp_benign), 1, 0, 64, 6, 0,
+        socket.inet_aton("192.168.1.10"),
+        socket.inet_aton("1.1.1.1"),
+    )
+    pkt1 = eth + ip_benign + tcp_benign
+
+    tcp_c2 = struct.pack("!HH", 54322, 4444) + b"\x00" * 16
+    ip_c2 = struct.pack(
+        "!BBHHHBBH4s4s",
+        0x45, 0, 20 + len(tcp_c2), 2, 0, 64, 6, 0,
         socket.inet_aton("192.168.1.10"),
         socket.inet_aton("185.220.101.4"),
     )
-    pkt = eth + ip + tcp
+    pkt2 = eth + ip_c2 + tcp_c2
+
     pcap_global = struct.pack("<IHHIIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1)
-    pcap_pkt_hdr = struct.pack("<IIII", 1700000000, 0, len(pkt), len(pkt))
-    pcap_bytes = pcap_global + pcap_pkt_hdr + pkt
+    pcap_bytes = (
+        pcap_global
+        + struct.pack("<IIII", 1700000000, 0, len(pkt1), len(pkt1)) + pkt1
+        + struct.pack("<IIII", 1700000001, 0, len(pkt2), len(pkt2)) + pkt2
+    )
 
     resp = client.post(
         "/api/v1/network/upload",
@@ -136,4 +150,15 @@ def test_upload_pcap_network_endpoint(client, db_session):
         files={"file": ("capture.pcap", pcap_bytes, "application/vnd.tcpdump.pcap")},
     )
     assert resp.status_code == 201, f"Unexpected {resp.status_code}: {resp.text}"
-    assert resp.json()["ingested"] == 1
+    assert resp.json()["ingested"] == 2
+
+    flows_resp = client.get(
+        "/api/v1/network/flows",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert flows_resp.status_code == 200
+    by_port = {f["destination_port"]: f for f in flows_resp.json()}
+    assert by_port[443]["severity"] == "info"
+    assert by_port[443]["threat_intel_match"] is False
+    assert by_port[4444]["severity"] in ("high", "critical")
+    assert by_port[4444]["threat_intel_match"] is True

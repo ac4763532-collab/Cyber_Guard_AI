@@ -537,8 +537,8 @@ class MLSecurityEngine:
         elif dst_port in benign_service_ports and src_bytes < 5_000_000:
             attack_type, risk_level, risk_score = ("benign", "low", 10)
             confidence = 0.93
-        elif packet_count <= 2 and dst_port >= 1024:
-            # Single response/ephemeral packet in a PCAP is normal return traffic, not a port scan
+        elif packet_count <= 5:
+            # Single/few-packet flow is not a port scan by itself; multi-flow PortScanRule handles real scans
             attack_type, risk_level, risk_score = ("benign", "low", 12)
             confidence = 0.88
         elif self.network_classifier:
