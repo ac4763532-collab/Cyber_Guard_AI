@@ -21,6 +21,7 @@ import {
   Zap,
   Lock,
   Upload,
+  FileText,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/Card";
@@ -59,6 +60,7 @@ interface FlowRecord {
 export default function NetworkSecurity() {
   const queryClient = useQueryClient();
   const [reDetectingFlowId, setReDetectingFlowId] = useState<string | null>(null);
+  const [selectedFlowReport, setSelectedFlowReport] = useState<FlowRecord | null>(null);
   const [showUploadModal, setShowUploadModal] = useState(false);
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [rawFlowsText, setRawFlowsText] = useState("");
@@ -391,6 +393,14 @@ export default function NetworkSecurity() {
                         <RefreshCw size={12} className={`mr-1.5 ${reDetectingFlowId === fl.id ? "animate-spin text-cyan-400" : ""}`} />
                         {reDetectingFlowId === fl.id ? "Inspecting..." : "Re-detect"}
                       </Button>
+
+                      <button
+                        type="button"
+                        onClick={() => setSelectedFlowReport(fl)}
+                        className="px-3 py-1.5 rounded-lg bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-400 hover:text-cyan-300 border border-cyan-500/30 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors shadow-sm"
+                      >
+                        <FileText size={13} /> View Report
+                      </button>
                     </div>
                   </div>
                 );
@@ -399,6 +409,89 @@ export default function NetworkSecurity() {
           )}
         </CardContent>
       </Card>
+
+      {/* Network Security Report Modal */}
+      <Modal open={Boolean(selectedFlowReport)} onOpenChange={(open) => { if (!open) setSelectedFlowReport(null); }}>
+        <ModalContent className="max-w-xl">
+          <ModalHeader>
+            <ModalTitle className="flex items-center gap-2">
+              <FileText size={18} className="text-cyan-400" />
+              Network Security Report
+            </ModalTitle>
+            <ModalDescription>
+              Plain-English connection summary and technical telemetry for this network flow.
+            </ModalDescription>
+          </ModalHeader>
+
+          {selectedFlowReport && (() => {
+            const fl = selectedFlowReport;
+            const isThreat = fl.threat_intel_match || fl.severity === "high" || fl.severity === "critical";
+            return (
+              <div className="space-y-4 pt-2 text-xs">
+                <div className={`p-4 rounded-xl border ${
+                  isThreat ? "bg-rose-500/10 border-rose-500/30" : "bg-emerald-500/10 border-emerald-500/30"
+                }`}>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className={`font-bold text-sm flex items-center gap-2 ${isThreat ? "text-rose-300" : "text-emerald-300"}`}>
+                      {isThreat ? <ShieldAlert size={16} /> : <CheckCircle2 size={16} />}
+                      {isThreat ? "Suspicious / Malicious Connection Detected" : "Safe & Verified Network Connection"}
+                    </span>
+                    <span className="font-mono uppercase text-[10px] px-2 py-0.5 rounded bg-slate-950/60 text-slate-200 border border-slate-700">
+                      {fl.severity} • {fl.action}
+                    </span>
+                  </div>
+                  <p className="text-slate-300 mt-1.5 leading-relaxed">
+                    {isThreat
+                      ? `CyberGuard AI flagged traffic between ${fl.source_ip} and ${fl.destination_ip}:${fl.destination_port ?? "N/A"} (${fl.protocol}) as potentially dangerous${fl.threat_intel_match ? " (matched threat intelligence feeds)" : ""}.`
+                      : `This ${fl.protocol} connection to ${fl.destination_ip}:${fl.destination_port ?? "N/A"} appears normal with no malicious threat intelligence matches.`}
+                  </p>
+                </div>
+
+                <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 space-y-2">
+                  <p className="font-bold text-slate-200">Connection Details</p>
+                  <dl className="grid grid-cols-2 gap-y-1.5 font-mono text-[11px]">
+                    <dt className="text-slate-500">Source:</dt>
+                    <dd className="text-slate-200">{fl.source_ip}:{fl.source_port ?? "N/A"}</dd>
+                    <dt className="text-slate-500">Destination:</dt>
+                    <dd className="text-cyan-300">{fl.destination_ip}:{fl.destination_port ?? "N/A"}</dd>
+                    <dt className="text-slate-500">Protocol:</dt>
+                    <dd className="text-slate-200">{fl.protocol}</dd>
+                    <dt className="text-slate-500">Rule / Service:</dt>
+                    <dd className="text-slate-300">{fl.rule || "Standard Flow Inspection"}</dd>
+                    <dt className="text-slate-500">Threat Intel Match:</dt>
+                    <dd className={fl.threat_intel_match ? "text-rose-400 font-bold" : "text-emerald-400"}>
+                      {fl.threat_intel_match ? "Yes (Flagged IP)" : "No"}
+                    </dd>
+                    <dt className="text-slate-500">Inspected At:</dt>
+                    <dd className="text-slate-400">{new Date(fl.timestamp).toLocaleString()}</dd>
+                  </dl>
+                </div>
+
+                <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 space-y-1.5">
+                  <p className="font-bold text-slate-200">What Should You Do?</p>
+                  {isThreat ? (
+                    <ul className="list-disc list-inside text-slate-300 space-y-1">
+                      <li>Do not open unknown apps or downloads running at the time of this connection.</li>
+                      <li>Keep CyberGuard AI Network Shield active to block outbound traffic to this IP.</li>
+                      <li>Run a full device and log scan to check for unauthorized background programs.</li>
+                    </ul>
+                  ) : (
+                    <p className="text-slate-400">
+                      No action needed. This connection matches normal encrypted web or system communication.
+                    </p>
+                  )}
+                </div>
+
+                <div className="flex justify-end">
+                  <Button size="sm" variant="outline" onClick={() => setSelectedFlowReport(null)} className="text-xs">
+                    Close Report
+                  </Button>
+                </div>
+              </div>
+            );
+          })()}
+        </ModalContent>
+      </Modal>
 
       {/* Manual Network Flow Upload Modal */}
       <Modal open={showUploadModal} onOpenChange={setShowUploadModal}>
