@@ -35,7 +35,9 @@ from typing import Any
 from app.agents.base import AgentContext, AgentResult, BaseAgent
 from app.agents.ioc_correlation.rules import (
     BaseRule,
+    BruteForceToExfilRule,
     CorrelatedActivityRule,
+    KillChainCorrelationRule,
 )
 from app.core.exceptions import AgentError
 from app.core.logging import get_logger
@@ -54,12 +56,18 @@ class IocCorrelationAgent(BaseAgent):
         self._rules = self._build_rules()
 
     def _build_rules(self) -> list[BaseRule]:
+        window_minutes = int(self._config.get("time_window_minutes", 30))
+        min_indicators = int(self._config.get("min_indicators", 2))
         return [
             CorrelatedActivityRule(
-                time_window_minutes=int(
-                    self._config.get("time_window_minutes", 30)
-                ),
-                min_indicators=int(self._config.get("min_indicators", 2)),
+                time_window_minutes=window_minutes,
+                min_indicators=min_indicators,
+            ),
+            KillChainCorrelationRule(
+                time_window_minutes=max(window_minutes, 60),
+            ),
+            BruteForceToExfilRule(
+                time_window_minutes=max(window_minutes, 60),
             ),
         ]
 
@@ -127,4 +135,28 @@ class IocCorrelationAgent(BaseAgent):
         )
 
 
-__all__ = ["IocCorrelationAgent"]
+def run_correlation_for_event(
+    db,
+    event,
+    source=None,
+    extra_iocs: list[str] | set[str] | None = None,
+) -> AgentResult | None:
+    """
+    Convenience helper for upload/ingest API endpoints so correlation runs
+    immediately after email, log, or network analysis.
+    """
+    if event is None:
+        return None
+    agent = IocCorrelationAgent(config={"time_window_minutes": 60, "min_indicators": 2})
+    context = AgentContext(
+        db=db,
+        event=event,
+        source=source,
+        workspace_id=event.workspace_id,
+        config=agent._config,
+        correlation_state={"extracted_iocs": list(extra_iocs or [])},
+    )
+    return agent.process(context)
+
+
+__all__ = ["IocCorrelationAgent", "run_correlation_for_event"]

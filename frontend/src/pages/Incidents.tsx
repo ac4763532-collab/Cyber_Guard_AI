@@ -42,6 +42,7 @@ import {
   TableCell,
 } from "@/components/ui/Table";
 import { formatRelativeTime } from "@/lib/utils";
+import { CorrelatedChainsPanel } from "@/components/correlation/CorrelatedChainsPanel";
 
 
 // ============================================================================
@@ -134,6 +135,8 @@ export default function Incidents() {
           Create Incident
         </Button>
       </div>
+
+      <CorrelatedChainsPanel technical />
 
       {/* ── Toolbar ────────────────────────────────────────────────────── */}
       <Card>

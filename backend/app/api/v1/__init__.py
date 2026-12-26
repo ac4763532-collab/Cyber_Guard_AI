@@ -238,6 +238,10 @@ api_router.include_router(explain.router)
 from app.api.v1 import ml
 api_router.include_router(ml.router)
 
+# ── Cross-Channel IOC & Kill-Chain Correlation ─────────────────────────────
+from app.api.v1 import correlation
+api_router.include_router(correlation.router)
+
 
 
 

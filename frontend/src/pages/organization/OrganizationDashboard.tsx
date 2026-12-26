@@ -26,6 +26,7 @@ import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/Card";
 import { Spinner } from "@/components/ui/Spinner";
 import { api } from "@/lib/api";
 import { useAuth } from "@/auth/AuthProvider";
+import { CorrelatedChainsPanel } from "@/components/correlation/CorrelatedChainsPanel";
 
 interface RoomSummary {
   id: string;
@@ -266,6 +267,8 @@ export default function OrganizationDashboard() {
           </Card>
         </div>
       </div>
+
+      <CorrelatedChainsPanel technical />
     </div>
   );
 }

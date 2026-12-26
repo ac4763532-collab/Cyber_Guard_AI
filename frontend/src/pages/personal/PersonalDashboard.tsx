@@ -16,6 +16,7 @@ import { Button } from "@/components/ui/Button";
 import { TabsRoot as Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/Tabs";
 import { api } from "@/lib/api";
 import { toast } from "sonner";
+import { CorrelatedChainsPanel } from "@/components/correlation/CorrelatedChainsPanel";
 
 interface PersonalDashboardData {
   devices_count: number;
@@ -386,6 +387,8 @@ export default function PersonalDashboard() {
           </Card>
         </TabsContent>
       </Tabs>
+
+      <CorrelatedChainsPanel />
     </div>
   );
 }

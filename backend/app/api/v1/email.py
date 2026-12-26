@@ -271,6 +271,22 @@ async def upload_eml(
     norm_dict["ml_evaluation"] = ml_eval
     event.normalized_payload = norm_dict
 
+    db.flush()
+    try:
+        from app.agents.ioc_correlation.agent import run_correlation_for_event
+        corr_res = run_correlation_for_event(
+            db,
+            event,
+            extra_iocs=parsed.get("urls", []) or [],
+        )
+        if corr_res:
+            for cf in corr_res.findings:
+                cf.workspace_id = workspace.id
+                cf.primary_event_id = event.id
+                db.add(cf)
+    except Exception:
+        pass
+
     db.commit()
 
     return {

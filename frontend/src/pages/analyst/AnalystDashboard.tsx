@@ -26,6 +26,7 @@ import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/Card";
 import { Spinner } from "@/components/ui/Spinner";
 import { api } from "@/lib/api";
 import { formatRelativeTime } from "@/lib/utils";
+import { CorrelatedChainsPanel } from "@/components/correlation/CorrelatedChainsPanel";
 
 interface AnalystCaseItem {
   id: string;
@@ -201,6 +202,8 @@ export default function AnalystDashboard() {
           </div>
         )}
       </div>
+
+      <CorrelatedChainsPanel technical />
 
     </div>
   );

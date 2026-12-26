@@ -340,6 +340,23 @@ def ingest_network_telemetry(
         created_events.append(event)
         ingested += 1
 
+    db.flush()
+    try:
+        from app.agents.ioc_correlation.agent import run_correlation_for_event
+        corr_candidates = [
+            e for e in created_events
+            if e.action == "blocked" or e.severity in (EventSeverity.MEDIUM, EventSeverity.HIGH, EventSeverity.CRITICAL)
+        ][:15]
+        for ev_corr in corr_candidates:
+            corr_res = run_correlation_for_event(db, ev_corr)
+            if corr_res:
+                for cf in corr_res.findings:
+                    cf.workspace_id = workspace.id
+                    cf.primary_event_id = ev_corr.id
+                    db.add(cf)
+    except Exception:
+        pass
+
     if payload.sensor_id:
         sensor = db.execute(
             select(SecuritySource).where(

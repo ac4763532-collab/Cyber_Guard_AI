@@ -647,6 +647,20 @@ async def upload_logs(
                 if sev_rank.get(f.severity, 0) > sev_rank.get(event.severity, 0):
                     event.severity = f.severity
 
+    db.flush()
+    try:
+        from app.agents.ioc_correlation.agent import run_correlation_for_event
+        corr_candidates = [e for e in events if sev_rank.get(e.severity, 0) >= 1][:15]
+        for ev_corr in corr_candidates:
+            corr_res = run_correlation_for_event(db, ev_corr)
+            if corr_res:
+                for cf in corr_res.findings:
+                    cf.workspace_id = workspace.id
+                    cf.primary_event_id = ev_corr.id
+                    db.add(cf)
+    except Exception:
+        pass
+
     ingested = len(events)
     db.commit()
     return {

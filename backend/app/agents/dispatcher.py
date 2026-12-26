@@ -211,6 +211,8 @@ def _event_has_iocs(event: SecurityEvent) -> bool:
         or event.hash_md5
         or event.hash_sha256
         or event.email_address
+        or event.username
+        or event.hostname
     )
 
 
@@ -283,13 +285,13 @@ def get_applicable_agents(
     ):
         _add(AGENT_THREAT_INTELLIGENCE)
 
-    # ── Stage 4: IOC correlation (for any event with IOCs + MEDIUM+)
+    # ── Stage 4: IOC correlation (for any event with IOCs + LOW+)
     # Note: correlation is different from threat intel. Threat intel
     # *enriches* the IOC with external reputation. Correlation *links*
     # this event to other events across sources. Both can run.
     if (
         has_iocs
-        and severity_rank >= _SEVERITY_RANK[EventSeverity.MEDIUM]
+        and severity_rank >= _SEVERITY_RANK[EventSeverity.LOW]
         and _agent_is_enabled_and_capable(
             AGENT_IOC_CORRELATION, source, settings,
         )
