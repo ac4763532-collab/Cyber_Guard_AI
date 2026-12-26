@@ -47,6 +47,7 @@ interface EvidenceItem {
   id: string;
   filename?: string;
   original_filename?: string;
+  stored_filename?: string;
   title?: string;
   evidence_type?: string;
   sha256_hash?: string;
@@ -85,6 +86,40 @@ function extractDomain(addr?: string | null): string {
   return m?.[1] ? m[1].toLowerCase() : "";
 }
 
+function detectCaseDomain(c: CaseItem): "email" | "log" | "network" {
+  const ctx = c.context || {};
+  const cat = String((c as any).category || "").toLowerCase();
+  const title = String(c.title || "").toLowerCase();
+  if (ctx.email_event_id || cat === "phishing" || title.includes(".eml") || title.includes("email") || title.includes("gmail") || title.includes("from:")) {
+    return "email";
+  }
+  if (
+    ctx.network_event_id ||
+    cat === "port_scan" ||
+    cat === "data_exfiltration" ||
+    title.includes("network") ||
+    title.includes("pcap") ||
+    title.includes("flow") ||
+    title.includes("telemetry") ||
+    title.includes("port scan")
+  ) {
+    return "network";
+  }
+  if (
+    ctx.log_event_id ||
+    cat === "privilege_escalation" ||
+    cat === "brute_force" ||
+    cat === "suspicious_login" ||
+    cat === "other" ||
+    title.includes("log") ||
+    title.includes(".evtx") ||
+    title.includes("syslog")
+  ) {
+    return "log";
+  }
+  return "email";
+}
+
 export default function AIInvestigation() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -106,20 +141,29 @@ export default function AIInvestigation() {
   });
 
   useEffect(() => {
-    if (urlCaseId) {
-      setSelectedCaseId(urlCaseId);
-    } else if (cases.length > 0 && !selectedCaseId && cases[0]) {
-      setSelectedCaseId(cases[0].id);
-    }
-  }, [urlCaseId, cases, selectedCaseId]);
-
-  useEffect(() => {
     if (urlDomain === "email" || urlDomain === "log" || urlDomain === "network") {
       setActiveDomain(urlDomain);
+    } else if (urlCaseId && cases.length > 0) {
+      const target = cases.find((c) => c.id === urlCaseId);
+      if (target) {
+        setActiveDomain(detectCaseDomain(target));
+      }
     }
-  }, [urlDomain]);
+  }, [urlDomain, urlCaseId, cases]);
 
-  const activeCase = cases.find((c) => c.id === selectedCaseId);
+  const domainCases = cases.filter((c) => detectCaseDomain(c) === activeDomain);
+
+  useEffect(() => {
+    if (urlCaseId && domainCases.some((c) => c.id === urlCaseId)) {
+      setSelectedCaseId(urlCaseId);
+    } else if (domainCases.length > 0 && !domainCases.some((c) => c.id === selectedCaseId)) {
+      setSelectedCaseId(domainCases[0]!.id);
+    } else if (domainCases.length === 0 && selectedCaseId) {
+      setSelectedCaseId("");
+    }
+  }, [urlCaseId, domainCases, selectedCaseId]);
+
+  const activeCase = domainCases.find((c) => c.id === selectedCaseId);
 
   const { data: caseDetail } = useQuery<CaseItem | null>({
     queryKey: ["analyst-workbench-case-detail", selectedCaseId],
@@ -148,20 +192,6 @@ export default function AIInvestigation() {
 
   const logEventId: string = caseDetail?.context?.log_event_id || "";
   const networkEventId: string = caseDetail?.context?.network_event_id || "";
-
-  useEffect(() => {
-    if (!caseDetail) return;
-    const ctx = caseDetail.context || {};
-    const title = String(caseDetail.title || "").toLowerCase();
-    const cat = String((caseDetail as any).category || "").toLowerCase();
-    if (ctx.email_event_id || cat === "phishing" || title.includes(".eml") || title.includes("email")) {
-      setActiveDomain("email");
-    } else if (ctx.network_event_id || cat === "port_scan" || cat === "data_exfiltration" || title.includes("network") || title.includes("pcap") || title.includes("telemetry")) {
-      setActiveDomain("network");
-    } else if (ctx.log_event_id || cat === "privilege_escalation" || cat === "brute_force" || title.includes("log") || title.includes(".evtx")) {
-      setActiveDomain("log");
-    }
-  }, [caseDetail]);
 
   const { data: networkForensics, isLoading: loadingNetworkForensics } = useQuery<any>({
     queryKey: ["analyst-workbench-network-forensics", networkEventId],
@@ -302,48 +332,63 @@ export default function AIInvestigation() {
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-3">
         <div className="flex gap-2">
           <button
-            onClick={() => setActiveDomain("email")}
+            onClick={() => {
+              setActiveDomain("email");
+              const first = cases.find((c) => detectCaseDomain(c) === "email");
+              setSelectedCaseId(first ? first.id : "");
+              setSearchParams(first ? { caseId: first.id, domain: "email" } : { domain: "email" });
+            }}
             className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition ${
               activeDomain === "email"
                 ? "bg-cyan-500/15 text-cyan-400 border border-cyan-500/30"
                 : "text-slate-400 hover:bg-slate-800/60"
             }`}
           >
-            <Mail size={16} /> Email Forensics
+            <Mail size={16} /> Email Forensics ({cases.filter((c) => detectCaseDomain(c) === "email").length})
           </button>
           <button
-            onClick={() => setActiveDomain("log")}
+            onClick={() => {
+              setActiveDomain("log");
+              const first = cases.find((c) => detectCaseDomain(c) === "log");
+              setSelectedCaseId(first ? first.id : "");
+              setSearchParams(first ? { caseId: first.id, domain: "log" } : { domain: "log" });
+            }}
             className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition ${
               activeDomain === "log"
                 ? "bg-cyan-500/15 text-cyan-400 border border-cyan-500/30"
                 : "text-slate-400 hover:bg-slate-800/60"
             }`}
           >
-            <Terminal size={16} /> Log &amp; System Auth
+            <Terminal size={16} /> Log &amp; System Auth ({cases.filter((c) => detectCaseDomain(c) === "log").length})
           </button>
           <button
-            onClick={() => setActiveDomain("network")}
+            onClick={() => {
+              setActiveDomain("network");
+              const first = cases.find((c) => detectCaseDomain(c) === "network");
+              setSelectedCaseId(first ? first.id : "");
+              setSearchParams(first ? { caseId: first.id, domain: "network" } : { domain: "network" });
+            }}
             className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition ${
               activeDomain === "network"
                 ? "bg-cyan-500/15 text-cyan-400 border border-cyan-500/30"
                 : "text-slate-400 hover:bg-slate-800/60"
             }`}
           >
-            <Wifi size={16} /> Network Telemetry
+            <Wifi size={16} /> Network Telemetry ({cases.filter((c) => detectCaseDomain(c) === "network").length})
           </button>
         </div>
 
-        {cases.length > 0 && (
+        {domainCases.length > 0 && (
           <select
             value={selectedCaseId}
             onChange={(e) => {
               const id = e.target.value;
               setSelectedCaseId(id);
-              setSearchParams(id ? { caseId: id } : {});
+              setSearchParams(id ? { caseId: id, domain: activeDomain } : { domain: activeDomain });
             }}
             className="rounded-lg bg-slate-900 border border-slate-800 px-3 py-2 text-xs text-slate-200 focus:outline-none focus:ring-2 focus:ring-emerald-500"
           >
-            {cases.map((c) => (
+            {domainCases.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.case_number ? `${c.case_number} — ` : ""}{c.title}
               </option>
@@ -359,9 +404,11 @@ export default function AIInvestigation() {
       ) : !activeCase ? (
         <Card className="bg-slate-900 border-slate-800 p-12 text-center space-y-3">
           <FolderOpen className="w-10 h-10 text-slate-500 mx-auto" />
-          <h2 className="text-base font-bold text-slate-200">No Assigned Cases Yet</h2>
+          <h2 className="text-base font-bold text-slate-200">
+            No {activeDomain === "email" ? "Email Forensics" : activeDomain === "log" ? "Log & System Auth" : "Network Telemetry"} Cases Yet
+          </h2>
           <p className="text-xs text-slate-400 max-w-md mx-auto">
-            Accept an open security case from Available Cases to inspect forensic evidence and generate reports.
+            Save a shared {activeDomain === "email" ? ".eml email" : activeDomain === "log" ? "log file" : "network telemetry"} from Messages or accept a matching case from Available Cases.
           </p>
           <div className="pt-2">
             <Button
@@ -390,8 +437,8 @@ export default function AIInvestigation() {
             <CardContent className="space-y-4 text-xs text-slate-300 leading-relaxed">
               <div className="p-4 bg-slate-950 rounded-xl border border-slate-800 space-y-1.5">
                 <span className="font-bold text-slate-200">Case Summary ({activeDomain.toUpperCase()} Scope)</span>
-                <p className="text-slate-400">
-                  {activeCase.description || "No case summary description provided yet."}
+                <p className="text-slate-400 whitespace-pre-line">
+                  {caseDetail?.description || activeCase.description || "No case summary description provided yet."}
                 </p>
               </div>
 
@@ -409,10 +456,12 @@ export default function AIInvestigation() {
                     {evidence.map((ev) => (
                       <li key={ev.id} className="p-2.5 rounded-lg bg-slate-900 border border-slate-800 flex items-center justify-between gap-2">
                         <div>
-                          <p className="font-semibold text-slate-200">{ev.title || ev.filename || "Evidence Artifact"}</p>
-                          {ev.sha256_hash && (
+                          <p className="font-semibold text-slate-200">
+                            {ev.original_filename || ev.stored_filename || ev.title || ev.filename || "Evidence Artifact"}
+                          </p>
+                          {(ev.content_hash || ev.sha256_hash) && (
                             <p className="text-[10px] font-mono text-slate-500 truncate max-w-md">
-                              SHA-256: {ev.sha256_hash}
+                              SHA-256: {ev.content_hash || ev.sha256_hash}
                             </p>
                           )}
                         </div>
