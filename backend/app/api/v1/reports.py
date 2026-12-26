@@ -237,14 +237,27 @@ def request_report(
     report = report_service.request_report(
         db, actor=current_user, payload=body,
     )
+    db.flush()
+
+    try:
+        report = report_service.generate_report(
+            db, report=report, generated_by=current_user,
+        )
+    except Exception as exc:
+        logger.warning(
+            "Inline report generation failed; report saved as failed",
+            extra={"report_id": str(report.id), "error": str(exc)},
+        )
+
     db.commit()
 
     logger.info(
         "Report requested via API",
         extra={
             "report_id": str(report.id),
-            "report_type": body.report_type.value,
+            "report_type": getattr(body.report_type, "value", body.report_type),
             "report_format": body.report_format,
+            "generation_status": report.generation_status.value,
             "actor_id": str(current_user.id),
         },
     )

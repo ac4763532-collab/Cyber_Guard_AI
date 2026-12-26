@@ -307,6 +307,11 @@ class ReportRead(TimestampedModel):
         validation_alias="metadata",
     )
 
+    @field_validator("metadata_json", mode="before")
+    @classmethod
+    def _coerce_sqlalchemy_metadata(cls, v: Any) -> dict[str, Any]:
+        return v if isinstance(v, dict) else {}
+
     # Computed
     is_ready: bool = Field(..., description="True if generation_status is READY.")
     is_failed: bool = Field(..., description="True if generation_status is FAILED.")

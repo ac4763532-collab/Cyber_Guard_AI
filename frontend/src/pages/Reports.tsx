@@ -58,7 +58,22 @@ const formatSize = (bytes: number | null) => {
 // ============================================================================
 
 export default function Reports() {
+  const queryClient = useQueryClient();
   const [isModalOpen, setIsModalOpen] = useState(false);
+
+  const generateNowMutation = useMutation({
+    mutationFn: async (reportId: string) => {
+      const { data } = await api.post(`/reports/${reportId}/generate`);
+      return data;
+    },
+    onSuccess: () => {
+      toast.success("Report generated and ready to download.");
+      queryClient.invalidateQueries({ queryKey: ["reports"] });
+    },
+    onError: (err: any) => {
+      toast.error(err?.response?.data?.detail || err.message || "Failed to generate report");
+    },
+  });
 
   // ── Fetch Reports ─────────────────────────────────────────────────────
   const { data, isLoading } = useQuery({
@@ -191,15 +206,27 @@ export default function Reports() {
                     )}
                   </TableCell>
                   <TableCell className="text-right">
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      disabled={report.generation_status !== "ready"}
-                      onClick={() => handleDownload(report)}
-                      leftIcon={<Download size={14} />}
-                    >
-                      Download
-                    </Button>
+                    <div className="flex items-center justify-end gap-2">
+                      {(report.generation_status === "queued" || report.generation_status === "failed") && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          isLoading={generateNowMutation.isPending}
+                          onClick={() => generateNowMutation.mutate(report.id)}
+                        >
+                          {report.generation_status === "failed" ? "Retry" : "Generate Now"}
+                        </Button>
+                      )}
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        disabled={report.generation_status !== "ready"}
+                        onClick={() => handleDownload(report)}
+                        leftIcon={<Download size={14} />}
+                      >
+                        Download
+                      </Button>
+                    </div>
                   </TableCell>
                 </TableRow>
               ))}
@@ -233,6 +260,10 @@ function GenerateReportModal({ isOpen, onClose }: { isOpen: boolean; onClose: ()
         scope_type: "workspace",
         sections: [], // Default sections
       });
+      if (data?.id && data?.generation_status === "queued") {
+        const gen = await api.post(`/reports/${data.id}/generate`);
+        return gen.data;
+      }
       return data;
     },
     onSuccess: () => {

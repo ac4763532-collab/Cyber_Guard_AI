@@ -383,7 +383,7 @@ def request_report(
         workspace_id=workspace_id,
         request=request,
         metadata={
-            "report_type": payload.report_type.value,
+            "report_type": getattr(payload.report_type, "value", payload.report_type),
             "report_format": payload.report_format,
             "scope_type": payload.scope_type,
             "scope_id": str(payload.scope_id) if payload.scope_id else None,
@@ -394,7 +394,7 @@ def request_report(
         "Report queued",
         extra={
             "report_id": str(report.id),
-            "report_type": payload.report_type.value,
+            "report_type": getattr(payload.report_type, "value", payload.report_type),
             "report_format": payload.report_format,
             "workspace_id": str(workspace_id),
         },
@@ -436,17 +436,7 @@ def _resolve_workspace_for_scope(
                 code="WORKSPACE_CONTEXT_REQUIRED",
             )
         from app.services import workspace_service
-        personal_ws = workspace_service.get_personal_workspace_optional(
-            db, actor.id,
-        )
-        if personal_ws is None:
-            raise ValidationError(
-                message=(
-                    "No workspace context. Provide scope_id, or create a "
-                    "personal workspace first."
-                ),
-                code="WORKSPACE_CONTEXT_REQUIRED",
-            )
+        personal_ws = workspace_service.create_personal_workspace(db, actor)
         return personal_ws.id
 
     if scope_type == "incident":
@@ -1838,15 +1828,18 @@ def prepare_download(
             details={"status": report.generation_status.value},
         )
 
-    # ── Read file
+    # ── Read file (regenerate if ephemeral disk was cleared, e.g. Render restart)
     path = report.get_storage_path()
     if not path.exists() or not path.is_file():
-        raise NotFoundError(
-            message="Report file not found on disk.",
-            code="REPORT_FILE_MISSING",
-            details={"report_id": str(report.id)},
-        )
-    file_bytes = path.read_bytes()
+        data = _fetch_report_data(db, report)
+        file_bytes = _build_file(report, data)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(file_bytes)
+        report.content_hash = _compute_sha256(file_bytes)
+        report.file_size_bytes = len(file_bytes)
+        db.flush()
+    else:
+        file_bytes = path.read_bytes()
 
     # ── Verify integrity
     computed_hash = _compute_sha256(file_bytes)
