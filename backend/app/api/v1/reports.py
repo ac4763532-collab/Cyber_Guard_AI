@@ -168,6 +168,25 @@ def list_reports(
         filters=filters,
     )
 
+    from app.models.enums import ReportStatus
+    pending = [
+        r for r in reports
+        if r.generation_status in (ReportStatus.QUEUED, ReportStatus.GENERATING)
+    ][:5]
+    if pending:
+        for r in pending:
+            try:
+                if r.generation_status == ReportStatus.GENERATING:
+                    r.generation_status = ReportStatus.QUEUED
+                    db.flush()
+                report_service.generate_report(db, report=r, generated_by=current_user)
+            except Exception as exc:
+                logger.warning(
+                    "Auto-generation of pending report failed",
+                    extra={"report_id": str(r.id), "error": str(exc)},
+                )
+        db.commit()
+
     return PaginatedResponse[ReportList](
         items=[ReportList.model_validate(r) for r in reports],
         meta=PageMeta.build(total=total, params=page),
@@ -297,7 +316,7 @@ def generate_report(
         workspace_id=report.workspace_id,
     )
 
-    # Only allow regen from QUEUED or FAILED — don't clobber a READY report
+    # Only allow regen from QUEUED, GENERATING (stuck), or FAILED — don't clobber READY
     from app.models.enums import ReportStatus
     if report.generation_status == ReportStatus.READY:
         raise ValidationError(
@@ -307,14 +326,9 @@ def generate_report(
             ),
             code="REPORT_ALREADY_READY",
         )
-    if report.generation_status == ReportStatus.GENERATING:
-        raise ValidationError(
-            message="Report is already being generated.",
-            code="REPORT_GENERATING",
-        )
 
-    # If FAILED, reset to QUEUED so start_generation can proceed
-    if report.generation_status == ReportStatus.FAILED:
+    # Reset FAILED or stuck GENERATING to QUEUED so start_generation can proceed
+    if report.generation_status in (ReportStatus.FAILED, ReportStatus.GENERATING):
         report.generation_status = ReportStatus.QUEUED
         db.flush()
 

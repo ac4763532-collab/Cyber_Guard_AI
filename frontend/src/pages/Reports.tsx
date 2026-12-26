@@ -207,7 +207,7 @@ export default function Reports() {
                   </TableCell>
                   <TableCell className="text-right">
                     <div className="flex items-center justify-end gap-2">
-                      {(report.generation_status === "queued" || report.generation_status === "failed") && (
+                      {(report.generation_status === "queued" || report.generation_status === "generating" || report.generation_status === "failed") && (
                         <Button
                           variant="outline"
                           size="sm"
