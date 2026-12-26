@@ -522,7 +522,26 @@ class MLSecurityEngine:
         risk_score = 10
         confidence = 0.90
 
-        if self.network_classifier:
+        c2_ports = {4444, 1337, 31337, 5555, 6667, 9001, 9050, 12345}
+        benign_service_ports = {53, 67, 68, 80, 123, 443, 587, 993, 995, 8080, 8443}
+
+        if dst_port in c2_ports:
+            attack_type, risk_level, risk_score = ("c2_backdoor", "high", 88)
+            confidence = 0.92
+        elif src_bytes > 5_000_000:
+            attack_type, risk_level, risk_score = ("data_exfiltration", "critical", 92)
+            confidence = 0.91
+        elif dst_port in (22, 23, 3389, 445) and packet_count >= 15:
+            attack_type, risk_level, risk_score = ("brute_force", "high", 84)
+            confidence = 0.87
+        elif dst_port in benign_service_ports and src_bytes < 5_000_000:
+            attack_type, risk_level, risk_score = ("benign", "low", 10)
+            confidence = 0.93
+        elif packet_count <= 2 and dst_port >= 1024:
+            # Single response/ephemeral packet in a PCAP is normal return traffic, not a port scan
+            attack_type, risk_level, risk_score = ("benign", "low", 12)
+            confidence = 0.88
+        elif self.network_classifier:
             try:
                 pred = int(self.network_classifier.predict(X)[0])
                 probs = self.network_classifier.predict_proba(X)[0]
@@ -530,11 +549,6 @@ class MLSecurityEngine:
                 attack_type, risk_level, risk_score = class_map.get(pred, ("unknown", "medium", 50))
             except Exception as e:
                 logger.warning("Network classifier inference failed: %s", e)
-        else:
-            if dst_port in [22, 3389] and packet_count > 15:
-                attack_type, risk_level, risk_score = ("brute_force", "high", 80)
-            elif src_bytes > 5000000:
-                attack_type, risk_level, risk_score = ("data_exfiltration", "critical", 90)
 
         return {
             "attack_type": attack_type,

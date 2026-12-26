@@ -267,6 +267,7 @@ def ingest_network_telemetry(
         if ml_threat.get("attack_type") != "benign" and ml_threat.get("risk_score", 0) >= 70:
             is_flagged = True
             event.severity = EventSeverity.HIGH if ml_threat["risk_score"] < 90 else EventSeverity.CRITICAL
+            event.action = "blocked"
 
         if is_flagged:
             flagged += 1
@@ -567,7 +568,7 @@ def _decode_ipv4_packet(pkt: bytes, linktype: int) -> Optional[IngestFlowItem]:
         source_port=src_port,
         destination_port=dst_port,
         protocol=proto_name,
-        bytes_total=total_len or len(pkt),
+        bytes_sent=total_len or len(pkt),
     )
 
 
