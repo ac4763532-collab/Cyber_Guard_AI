@@ -23,8 +23,43 @@ interface CaseItem {
   status: string;
   priority?: string;
   severity?: string;
-  assigned_to_user_id: string | null;
-  created_at: string;
+  category?: string;
+  assigned_to_id?: string | null;
+  assigned_to_user_id?: string | null;
+  opened_at?: string;
+  created_at?: string;
+}
+
+function detectCaseDomain(c: CaseItem): "email" | "log" | "network" {
+  const cat = (c.category || "").toLowerCase();
+  const title = (c.title || "").toLowerCase();
+  if (cat === "phishing" || title.includes(".eml") || title.includes("email") || title.includes("gmail") || title.includes("from:")) {
+    return "email";
+  }
+  if (
+    cat === "port_scan" ||
+    cat === "data_exfiltration" ||
+    title.includes("network") ||
+    title.includes("pcap") ||
+    title.includes("flow") ||
+    title.includes("telemetry") ||
+    title.includes("port scan")
+  ) {
+    return "network";
+  }
+  if (
+    cat === "privilege_escalation" ||
+    cat === "brute_force" ||
+    cat === "suspicious_login" ||
+    cat === "other" ||
+    title.includes("log") ||
+    title.includes(".evtx") ||
+    title.includes("syslog") ||
+    title.includes("event")
+  ) {
+    return "log";
+  }
+  return "email";
 }
 
 export default function MyCases() {
@@ -102,11 +137,15 @@ export default function MyCases() {
         </Card>
       ) : (
         <div className="space-y-4">
-          {filtered.map((c) => (
+          {filtered.map((c) => {
+            const domain = detectCaseDomain(c);
+            const domainLabel =
+              domain === "email" ? "Email Forensics" : domain === "log" ? "Log & System Auth" : "Network Telemetry";
+            return (
             <Card key={c.id} className="bg-slate-900 border-slate-800 hover:border-emerald-500/50 transition">
               <CardContent className="p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
                 <div className="space-y-1">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="font-mono text-xs font-bold text-cyan-400">{c.case_number}</span>
                     <span className={`text-[10px] font-bold px-2 py-0.5 rounded uppercase border ${
                       (c.severity || c.priority) === "critical" || (c.severity || c.priority) === "urgent" || (c.severity || c.priority) === "high"
@@ -118,10 +157,13 @@ export default function MyCases() {
                     <span className="text-[10px] uppercase font-bold px-2 py-0.5 rounded bg-cyan-500/10 text-cyan-300 border border-cyan-500/20">
                       {c.status}
                     </span>
+                    <span className="text-[10px] uppercase font-bold px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-300 border border-emerald-500/20">
+                      {domainLabel}
+                    </span>
                   </div>
                   <h3 className="font-bold text-slate-100 text-base">{c.title}</h3>
                   <p className="text-xs text-slate-400 font-mono">
-                    Opened {formatRelativeTime(c.created_at)}
+                    Opened {formatRelativeTime(c.opened_at || c.created_at || new Date().toISOString())}
                   </p>
                 </div>
 
@@ -136,7 +178,7 @@ export default function MyCases() {
                   </Button>
                   <Button
                     size="sm"
-                    onClick={() => navigate(`/analyst/ai-investigation?caseId=${c.id}`)}
+                    onClick={() => navigate(`/analyst/ai-investigation?caseId=${c.id}&domain=${domain}`)}
                     className="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs"
                   >
                     Enter Investigation <ArrowRight size={14} className="ml-1" />
@@ -144,7 +186,8 @@ export default function MyCases() {
                 </div>
               </CardContent>
             </Card>
-          ))}
+            );
+          })}
         </div>
       )}
     </div>

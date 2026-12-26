@@ -90,7 +90,10 @@ export default function AIInvestigation() {
   const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
   const urlCaseId = searchParams.get("caseId") || "";
-  const [activeDomain, setActiveDomain] = useState<"email" | "log" | "network">("email");
+  const urlDomain = searchParams.get("domain");
+  const initialDomain: "email" | "log" | "network" =
+    urlDomain === "log" || urlDomain === "network" || urlDomain === "email" ? urlDomain : "email";
+  const [activeDomain, setActiveDomain] = useState<"email" | "log" | "network">(initialDomain);
   const [selectedCaseId, setSelectedCaseId] = useState<string>(urlCaseId);
 
   const { data: cases = [], isLoading: loadingCases } = useQuery<CaseItem[]>({
@@ -105,11 +108,16 @@ export default function AIInvestigation() {
   useEffect(() => {
     if (urlCaseId) {
       setSelectedCaseId(urlCaseId);
-      setActiveDomain("email");
     } else if (cases.length > 0 && !selectedCaseId && cases[0]) {
       setSelectedCaseId(cases[0].id);
     }
   }, [urlCaseId, cases, selectedCaseId]);
+
+  useEffect(() => {
+    if (urlDomain === "email" || urlDomain === "log" || urlDomain === "network") {
+      setActiveDomain(urlDomain);
+    }
+  }, [urlDomain]);
 
   const activeCase = cases.find((c) => c.id === selectedCaseId);
 
@@ -139,12 +147,31 @@ export default function AIInvestigation() {
     "";
 
   const logEventId: string = caseDetail?.context?.log_event_id || "";
+  const networkEventId: string = caseDetail?.context?.network_event_id || "";
 
   useEffect(() => {
-    if (logEventId && !emailEventId) {
+    if (!caseDetail) return;
+    const ctx = caseDetail.context || {};
+    const title = String(caseDetail.title || "").toLowerCase();
+    const cat = String((caseDetail as any).category || "").toLowerCase();
+    if (ctx.email_event_id || cat === "phishing" || title.includes(".eml") || title.includes("email")) {
+      setActiveDomain("email");
+    } else if (ctx.network_event_id || cat === "port_scan" || cat === "data_exfiltration" || title.includes("network") || title.includes("pcap") || title.includes("telemetry")) {
+      setActiveDomain("network");
+    } else if (ctx.log_event_id || cat === "privilege_escalation" || cat === "brute_force" || title.includes("log") || title.includes(".evtx")) {
       setActiveDomain("log");
     }
-  }, [logEventId, emailEventId]);
+  }, [caseDetail]);
+
+  const { data: networkForensics, isLoading: loadingNetworkForensics } = useQuery<any>({
+    queryKey: ["analyst-workbench-network-forensics", networkEventId],
+    queryFn: async () => {
+      if (!networkEventId) return null;
+      const res = await api.get<any>(`/events/${networkEventId}/explanation`);
+      return res.data;
+    },
+    enabled: Boolean(networkEventId) && activeDomain === "network",
+  });
 
   const { data: logForensics, isLoading: loadingLogForensics } = useQuery<any>({
     queryKey: ["analyst-workbench-log-forensics", logEventId],
@@ -709,6 +736,43 @@ export default function AIInvestigation() {
                       <h4 className="font-bold text-slate-200">Raw Log Payload</h4>
                       <pre className="p-3 rounded-lg bg-slate-900 border border-slate-800 font-mono text-[11px] text-slate-300 max-h-56 overflow-auto whitespace-pre-wrap break-all">
                         {JSON.stringify(logForensics.analyst_view?.raw_payload || {}, null, 2)}
+                      </pre>
+                    </div>
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+          )}
+
+          {/* Detailed Technical Network Telemetry Investigation Workbench */}
+          {activeDomain === "network" && (networkEventId || activeCase) && (
+            <Card className="lg:col-span-3 bg-slate-900 border-slate-800">
+              <CardHeader className="border-b border-slate-800/80 pb-4">
+                <span className="text-[10px] font-mono uppercase tracking-wider text-cyan-400">
+                  Technical Network Telemetry • Case {activeCase?.case_number || activeCase?.id.slice(0, 8)}
+                </span>
+                <CardTitle className="text-lg text-slate-100 mt-1 flex items-center gap-2">
+                  <Wifi size={18} className="text-cyan-400" />
+                  {networkForensics?.title || activeCase?.title || "Network Telemetry Investigation"}
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="p-5 space-y-4 text-xs">
+                {loadingNetworkForensics ? (
+                  <div className="py-8 text-center">
+                    <Spinner label="Loading network telemetry..." />
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                    <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-2">
+                      <h4 className="font-bold text-slate-200">Telemetry Summary</h4>
+                      <p className="text-slate-400">
+                        {networkForensics?.short_description || activeCase?.description || "Inspect attached network flow records and IOCs."}
+                      </p>
+                    </div>
+                    <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-2">
+                      <h4 className="font-bold text-slate-200">Raw Network Flow Payload</h4>
+                      <pre className="p-3 rounded-lg bg-slate-900 border border-slate-800 font-mono text-[11px] text-slate-300 max-h-56 overflow-auto whitespace-pre-wrap break-all">
+                        {JSON.stringify(networkForensics?.analyst_view?.raw_payload || caseDetail?.context || {}, null, 2)}
                       </pre>
                     </div>
                   </div>

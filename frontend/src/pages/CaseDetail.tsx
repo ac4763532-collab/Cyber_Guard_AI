@@ -140,7 +140,20 @@ export default function CaseDetail() {
         </div>
         <Button
           size="sm"
-          onClick={() => navigate(`/analyst/ai-investigation?caseId=${id}`)}
+          onClick={() => {
+            const ctx = (caseData as any).context || {};
+            const cat = String((caseData as any).category || "").toLowerCase();
+            const title = String(caseData.title || "").toLowerCase();
+            const domain =
+              ctx.email_event_id || cat === "phishing" || title.includes(".eml") || title.includes("email")
+                ? "email"
+                : ctx.network_event_id || cat === "port_scan" || cat === "data_exfiltration" || title.includes("network")
+                ? "network"
+                : ctx.log_event_id || cat === "privilege_escalation" || cat === "brute_force" || title.includes("log") || title.includes(".evtx")
+                ? "log"
+                : "email";
+            navigate(`/analyst/ai-investigation?caseId=${id}&domain=${domain}`);
+          }}
           className="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs shrink-0"
         >
           Enter Investigation
