@@ -1243,6 +1243,211 @@ export default function AIInvestigation() {
                       </div>
                     </div>
 
+                    {/* 1. IP Intelligence & Live Google Map Location */}
+                    {(() => {
+                      const f = networkDetail?.forensics || {};
+                      const srcGeo = f.source_geo || {};
+                      const dstGeo = f.destination_geo || {};
+                      const mapGeo =
+                        dstGeo.latitude != null && dstGeo.longitude != null
+                          ? dstGeo
+                          : srcGeo.latitude != null && srcGeo.longitude != null
+                          ? srcGeo
+                          : null;
+                      return (
+                        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                          <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-3">
+                            <h4 className="font-bold text-slate-200 flex items-center gap-2">
+                              <Link2 size={14} className="text-cyan-400" />
+                              IP Intelligence &amp; Geolocation
+                            </h4>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-[11px] font-mono">
+                              <div className="p-2.5 rounded-lg bg-slate-900 border border-slate-800 space-y-1">
+                                <p className="text-[10px] uppercase text-slate-500">Source IP</p>
+                                <p className="text-slate-100 font-bold">{networkDetail?.source_ip || "N/A"}</p>
+                                <p className="text-slate-300">
+                                  {[srcGeo.city, srcGeo.region, srcGeo.country].filter(Boolean).join(", ") || "Local / Unknown"}
+                                </p>
+                                <p className="text-[10px] text-slate-400 truncate">ISP: {srcGeo.isp || "N/A"}</p>
+                              </div>
+                              <div className="p-2.5 rounded-lg bg-slate-900 border border-slate-800 space-y-1">
+                                <p className="text-[10px] uppercase text-slate-500">Destination IP</p>
+                                <p className="text-cyan-300 font-bold">{networkDetail?.destination_ip || "N/A"}</p>
+                                <p className="text-slate-300">
+                                  {[dstGeo.city, dstGeo.region, dstGeo.country].filter(Boolean).join(", ") || "Local / Unknown"}
+                                </p>
+                                <p className="text-[10px] text-slate-400 truncate">ISP: {dstGeo.isp || "N/A"}</p>
+                                {dstGeo.map_url && (
+                                  <a
+                                    href={dstGeo.map_url}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="inline-flex items-center gap-1 text-[10px] text-cyan-400 hover:underline pt-0.5"
+                                  >
+                                    Open in Google Maps <ExternalLink size={10} />
+                                  </a>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-2">
+                            <div className="flex items-center justify-between">
+                              <h4 className="font-bold text-slate-200 flex items-center gap-2">
+                                <Wifi size={14} className="text-emerald-400" />
+                                Endpoint Map Location (Google Maps)
+                              </h4>
+                              {mapGeo?.map_url && (
+                                <a
+                                  href={mapGeo.map_url}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="text-[10px] font-mono text-cyan-400 hover:underline inline-flex items-center gap-1"
+                                >
+                                  Full Map <ExternalLink size={10} />
+                                </a>
+                              )}
+                            </div>
+                            {mapGeo ? (
+                              <div className="rounded-lg overflow-hidden border border-slate-800 h-44 bg-slate-900">
+                                <iframe
+                                  title="IP Geolocation Map"
+                                  src={`https://maps.google.com/maps?q=${mapGeo.latitude},${mapGeo.longitude}&z=10&output=embed`}
+                                  className="w-full h-full border-0"
+                                  loading="lazy"
+                                  referrerPolicy="no-referrer-when-downgrade"
+                                />
+                              </div>
+                            ) : (
+                              <div className="h-44 rounded-lg border border-slate-800 bg-slate-900 flex items-center justify-center text-slate-500 text-[11px] font-mono text-center px-4">
+                                Private/LAN IP address — external geographic coordinates do not apply to local subnet traffic.
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })()}
+
+                    {/* 2. Port, Protocol, Traffic, Connection & Device Analysis */}
+                    {(() => {
+                      const f = networkDetail?.forensics || {};
+                      const openPorts: number[] = f.open_ports_seen || [];
+                      const appProtos: string[] = f.app_protocols || [networkDetail?.protocol || "TCP"];
+                      return (
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                          <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-2">
+                            <h4 className="font-bold text-slate-200">Port &amp; Protocol Analysis</h4>
+                            <dl className="grid grid-cols-2 gap-y-1 text-[11px] font-mono">
+                              <dt className="text-slate-500">Source Port:</dt>
+                              <dd className="text-slate-200">{networkDetail?.source_port ?? "N/A"}</dd>
+                              <dt className="text-slate-500">Destination Port:</dt>
+                              <dd className="text-cyan-300">{networkDetail?.destination_port ?? "N/A"}</dd>
+                              <dt className="text-slate-500">Protocols:</dt>
+                              <dd className="text-emerald-400">{appProtos.join(", ")}</dd>
+                            </dl>
+                            {openPorts.length > 0 && (
+                              <div className="pt-1">
+                                <p className="text-[10px] font-mono text-slate-500 uppercase mb-1">
+                                  Target Ports Seen ({openPorts.length})
+                                </p>
+                                <div className="flex flex-wrap gap-1">
+                                  {openPorts.map((p) => (
+                                    <span key={p} className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-800 font-mono text-[10px] text-slate-300">
+                                      {p}
+                                    </span>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-2">
+                            <h4 className="font-bold text-slate-200">Traffic &amp; Connection Analysis</h4>
+                            <dl className="grid grid-cols-2 gap-y-1 text-[11px] font-mono">
+                              <dt className="text-slate-500">Upload Volume:</dt>
+                              <dd className="text-slate-200">{networkDetail?.bytes_sent ?? 0} bytes</dd>
+                              <dt className="text-slate-500">Download Volume:</dt>
+                              <dd className="text-slate-200">{f.bytes_received ?? 0} bytes</dd>
+                              <dt className="text-slate-500">Total Packets:</dt>
+                              <dd className="text-slate-200">{networkDetail?.packet_count ?? 1}</dd>
+                              <dt className="text-slate-500">Duration:</dt>
+                              <dd className="text-slate-300">{f.duration_ms ?? 0} ms</dd>
+                              <dt className="text-slate-500">Failed / RST:</dt>
+                              <dd className={(f.failed_connections ?? 0) > 0 ? "text-rose-400 font-bold" : "text-emerald-400"}>
+                                {f.failed_connections ?? 0}
+                              </dd>
+                            </dl>
+                          </div>
+
+                          <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-2">
+                            <h4 className="font-bold text-slate-200">Device Information</h4>
+                            <dl className="grid grid-cols-2 gap-y-1 text-[11px] font-mono">
+                              <dt className="text-slate-500">Device IP:</dt>
+                              <dd className="text-slate-200">{networkDetail?.source_ip || "N/A"}</dd>
+                              <dt className="text-slate-500">Hostname:</dt>
+                              <dd className="text-slate-300 truncate">{f.hostname || "Not resolved"}</dd>
+                              <dt className="text-slate-500">Source MAC:</dt>
+                              <dd className="text-slate-300">{f.src_mac || "N/A"}</dd>
+                              <dt className="text-slate-500">Dest MAC:</dt>
+                              <dd className="text-slate-300">{f.dst_mac || "N/A"}</dd>
+                              <dt className="text-slate-500">SHA-256:</dt>
+                              <dd className="text-slate-400 truncate">{caseDetail?.context?.sha256?.slice(0, 16) || "N/A"}…</dd>
+                            </dl>
+                          </div>
+                        </div>
+                      );
+                    })()}
+
+                    {/* 3. Deep Packet Inspection: DNS, HTTP & TLS Analysis */}
+                    {(() => {
+                      const f = networkDetail?.forensics || {};
+                      const dnsList: string[] = f.dns_queries || [];
+                      const httpUrls: string[] = f.http_urls || [];
+                      const httpMethods: string[] = f.http_methods || [];
+                      const httpCodes: number[] = f.http_status_codes || [];
+                      const httpAgents: string[] = f.http_user_agents || [];
+                      return (
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                          <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-2">
+                            <h4 className="font-bold text-slate-200">DNS Analysis</h4>
+                            {dnsList.length === 0 ? (
+                              <p className="text-slate-500 text-[11px]">No DNS queries observed in this flow.</p>
+                            ) : (
+                              <ul className="space-y-1 font-mono text-[11px] max-h-28 overflow-y-auto">
+                                {dnsList.map((d, i) => (
+                                  <li key={i} className="text-amber-300 break-all">{d}</li>
+                                ))}
+                              </ul>
+                            )}
+                          </div>
+
+                          <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-2">
+                            <h4 className="font-bold text-slate-200">HTTP Analysis</h4>
+                            {httpUrls.length === 0 && httpMethods.length === 0 && httpCodes.length === 0 ? (
+                              <p className="text-slate-500 text-[11px]">No plaintext HTTP requests observed (traffic may be encrypted).</p>
+                            ) : (
+                              <dl className="space-y-1 font-mono text-[11px]">
+                                {httpMethods.length > 0 && <p className="text-cyan-300">Methods: {httpMethods.join(", ")}</p>}
+                                {httpCodes.length > 0 && <p className="text-emerald-300">Status: {httpCodes.join(", ")}</p>}
+                                {httpUrls.map((u, i) => <p key={i} className="text-amber-300 break-all">{u}</p>)}
+                                {httpAgents[0] && <p className="text-slate-400 truncate">UA: {httpAgents[0]}</p>}
+                              </dl>
+                            )}
+                          </div>
+
+                          <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-2">
+                            <h4 className="font-bold text-slate-200">TLS Analysis</h4>
+                            <dl className="grid grid-cols-2 gap-y-1 text-[11px] font-mono">
+                              <dt className="text-slate-500">TLS Version:</dt>
+                              <dd className="text-emerald-400">{f.tls_version || "Not observed"}</dd>
+                              <dt className="text-slate-500">SNI Hostname:</dt>
+                              <dd className="text-cyan-300 break-all">{f.tls_sni || "N/A"}</dd>
+                            </dl>
+                          </div>
+                        </div>
+                      );
+                    })()}
+
                     {/* Flow Forensics & Detection Engines */}
                     <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                       <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-2">

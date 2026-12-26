@@ -72,6 +72,7 @@ class FlowRecord(BaseModel):
     bytes_sent: int = 0
     packet_count: int = 1
     reasons: List[str] = Field(default_factory=list)
+    forensics: Optional[dict[str, Any]] = None
 
 
 class IngestFlowItem(BaseModel):
@@ -85,6 +86,7 @@ class IngestFlowItem(BaseModel):
     bytes_received: int = 0
     packet_count: int = 1
     action: str = "allowed"
+    forensics: Optional[dict[str, Any]] = None
 
 
 class IngestFlowBatchRequest(BaseModel):
@@ -293,6 +295,8 @@ def ingest_network_telemetry(
         norm_payload = dict(event.normalized_payload or {})
         norm_payload["ml_threat"] = ml_threat
         norm_payload["packet_count"] = pkt_count
+        if flow.forensics:
+            norm_payload["forensics"] = flow.forensics
         event.normalized_payload = norm_payload
 
         sev_rank = {
@@ -627,59 +631,144 @@ def _decode_ipv4_packet(pkt: bytes, linktype: int) -> Optional[IngestFlowItem]:
 
 
 def _parse_pcap_bytes(raw_bytes: bytes, max_flows: int = 200) -> list[IngestFlowItem]:
-    """Parse classic .pcap or .pcapng binary packet captures into aggregated IngestFlowItems."""
+    """Parse classic .pcap or .pcapng binary packet captures into L2-L7 enriched IngestFlowItems."""
     import struct
+    from app.services.network_forensics import decode_packet_with_forensics
 
-    agg: dict[tuple[str, str, int, int, str], IngestFlowItem] = {}
+    agg: dict[tuple[str, str, int, int, str], dict[str, Any]] = {}
+    rev_index: dict[tuple[str, str, int, int, str], tuple[str, str, int, int, str]] = {}
     if len(raw_bytes) < 24:
         return []
 
-    def _record_pkt(pkt: bytes, linktype: int) -> None:
-        item = _decode_ipv4_packet(pkt, linktype)
-        if item is None:
+    def _record_pkt(pkt: bytes, linktype: int, ts: Optional[float] = None) -> None:
+        info = decode_packet_with_forensics(pkt, linktype, ts)
+        if info is None:
             return
-        key = (item.source_ip, item.destination_ip, item.source_port, item.destination_port, item.protocol)
-        if key in agg:
-            agg[key].bytes_sent += item.bytes_sent
-            agg[key].packet_count += 1
+        fwd_key = (info["source_ip"], info["destination_ip"], info["source_port"], info["destination_port"], info["protocol"])
+        rev_key = (info["destination_ip"], info["source_ip"], info["destination_port"], info["source_port"], info["protocol"])
+
+        target_key = None
+        is_reverse = False
+        if fwd_key in agg:
+            target_key = fwd_key
+        elif rev_key in agg:
+            target_key = rev_key
+            is_reverse = True
         elif len(agg) < max_flows:
-            agg[key] = item
+            agg[fwd_key] = {
+                "item": IngestFlowItem(
+                    source_ip=info["source_ip"],
+                    destination_ip=info["destination_ip"],
+                    source_port=info["source_port"],
+                    destination_port=info["destination_port"],
+                    protocol=info["protocol"],
+                    bytes_sent=0,
+                    bytes_received=0,
+                    packet_count=0,
+                ),
+                "first_ts": ts,
+                "last_ts": ts,
+                "app_protocols": set(),
+                "src_mac": info["src_mac"],
+                "dst_mac": info["dst_mac"],
+                "failed_connections": 0,
+                "dns_queries": [],
+                "http_urls": [],
+                "http_methods": [],
+                "http_status_codes": [],
+                "http_user_agents": [],
+                "tls_version": None,
+                "tls_sni": None,
+            }
+            rev_index[rev_key] = fwd_key
+            target_key = fwd_key
+
+        if target_key is None:
+            return
+
+        rec = agg[target_key]
+        if is_reverse:
+            rec["item"].bytes_received += info["bytes"]
+        else:
+            rec["item"].bytes_sent += info["bytes"]
+        rec["item"].packet_count += 1
+        if ts is not None:
+            if rec["first_ts"] is None or ts < rec["first_ts"]:
+                rec["first_ts"] = ts
+            if rec["last_ts"] is None or ts > rec["last_ts"]:
+                rec["last_ts"] = ts
+        if info["app_protocol"]:
+            rec["app_protocols"].add(info["app_protocol"])
+        if info["failed"]:
+            rec["failed_connections"] += 1
+        if info["dns_domain"] and info["dns_domain"] not in rec["dns_queries"] and len(rec["dns_queries"]) < 15:
+            rec["dns_queries"].append(info["dns_domain"])
+        if info["tls_version"] and not rec["tls_version"]:
+            rec["tls_version"] = info["tls_version"]
+        if info["tls_sni"] and not rec["tls_sni"]:
+            rec["tls_sni"] = info["tls_sni"]
+        h = info["http_info"] or {}
+        if h.get("url") and h["url"] not in rec["http_urls"] and len(rec["http_urls"]) < 10:
+            rec["http_urls"].append(h["url"])
+        if h.get("method") and h["method"] not in rec["http_methods"]:
+            rec["http_methods"].append(h["method"])
+        if h.get("status_code") and h["status_code"] not in rec["http_status_codes"]:
+            rec["http_status_codes"].append(h["status_code"])
+        if h.get("user_agent") and h["user_agent"] not in rec["http_user_agents"]:
+            rec["http_user_agents"].append(h["user_agent"])
 
     magic = raw_bytes[:4]
-    # Classic PCAP
     if magic in (b"\xd4\xc3\xb2\xa1", b"\x4d\x3c\xb2\xa1", b"\xa1\xb2\xc3\xd4", b"\xa1\xb2\x3c\x4d"):
         endian = "<" if magic in (b"\xd4\xc3\xb2\xa1", b"\x4d\x3c\xb2\xa1") else ">"
         _, _, _, _, _, _, linktype = struct.unpack(f"{endian}IHHIIII", raw_bytes[:24])
         pos = 24
         while pos + 16 <= len(raw_bytes):
-            _, _, incl_len, _ = struct.unpack(f"{endian}IIII", raw_bytes[pos : pos + 16])
+            ts_sec, ts_usec, incl_len, _ = struct.unpack(f"{endian}IIII", raw_bytes[pos : pos + 16])
             pos += 16
             if incl_len <= 0 or pos + incl_len > len(raw_bytes):
                 break
-            _record_pkt(raw_bytes[pos : pos + incl_len], linktype)
+            _record_pkt(raw_bytes[pos : pos + incl_len], linktype, ts_sec + ts_usec / 1_000_000.0)
             pos += incl_len
-        return list(agg.values())
-
-    # PCAPNG
-    if magic == b"\x0a\x0d\x0d\x0a":
+    elif magic == b"\x0a\x0d\x0d\x0a":
         pos = 0
         linktype = 1
         while pos + 12 <= len(raw_bytes):
             block_type, block_len = struct.unpack("<II", raw_bytes[pos : pos + 8])
             if block_len < 12 or pos + block_len > len(raw_bytes):
                 break
-            if block_type == 0x00000001 and block_len >= 20:  # IDB
+            if block_type == 0x00000001 and block_len >= 20:
                 linktype = struct.unpack("<H", raw_bytes[pos + 8 : pos + 10])[0]
-            elif block_type == 0x00000006 and block_len >= 32:  # EPB
-                cap_len = struct.unpack("<I", raw_bytes[pos + 20 : pos + 24])[0]
-                _record_pkt(raw_bytes[pos + 28 : pos + 28 + cap_len], linktype)
-            elif block_type == 0x00000003 and block_len >= 16:  # SPB
+            elif block_type == 0x00000006 and block_len >= 32:
+                ts_hi, ts_lo, cap_len = struct.unpack("<III", raw_bytes[pos + 12 : pos + 24])
+                ts = ((ts_hi << 32) | ts_lo) / 1_000_000.0
+                _record_pkt(raw_bytes[pos + 28 : pos + 28 + cap_len], linktype, ts)
+            elif block_type == 0x00000003 and block_len >= 16:
                 cap_len = struct.unpack("<I", raw_bytes[pos + 8 : pos + 12])[0]
-                _record_pkt(raw_bytes[pos + 12 : pos + 12 + cap_len], linktype)
+                _record_pkt(raw_bytes[pos + 12 : pos + 12 + cap_len], linktype, None)
             pos += block_len
-        return list(agg.values())
 
-    return []
+    out: list[IngestFlowItem] = []
+    for rec in agg.values():
+        item = rec["item"]
+        dur_ms = 0
+        if rec["first_ts"] is not None and rec["last_ts"] is not None:
+            dur_ms = max(0, int((rec["last_ts"] - rec["first_ts"]) * 1000))
+        item.forensics = {
+            "app_protocols": sorted(rec["app_protocols"]),
+            "duration_ms": dur_ms,
+            "failed_connections": rec["failed_connections"],
+            "src_mac": rec["src_mac"],
+            "dst_mac": rec["dst_mac"],
+            "dns_queries": rec["dns_queries"],
+            "http_urls": rec["http_urls"],
+            "http_methods": rec["http_methods"],
+            "http_status_codes": rec["http_status_codes"],
+            "http_user_agents": rec["http_user_agents"],
+            "tls_version": rec["tls_version"],
+            "tls_sni": rec["tls_sni"],
+        }
+        out.append(item)
+    return out
 
 
 def _parse_network_flows(text: str, filename: str = "") -> list[IngestFlowItem]:
@@ -929,6 +1018,7 @@ def get_network_flow_detail(
     current_user: CurrentActiveUser,
 ) -> FlowRecord:
     from app.models.finding import AgentFinding
+    from app.services.network_forensics import lookup_ip_geo
 
     ev, _, _, _ = _authorize_and_build_network_file(event_id, db, current_user)
     norm = ev.normalized_payload or {}
@@ -945,6 +1035,28 @@ def get_network_flow_detail(
     reasons = [str(f.title or f.description) for f in ev_findings if (f.title or f.description)]
     if not reasons and attack_type != "benign":
         reasons.append(f"Detected {attack_type.replace('_', ' ')} pattern on port {ev.destination_port or 'unknown'}")
+
+    stored_forensics = dict(norm.get("forensics") or raw.get("forensics") or {})
+    src_geo = lookup_ip_geo(ev.source_ip)
+    dst_geo = lookup_ip_geo(ev.destination_ip)
+    open_ports = sorted({
+        int(p) for p in db.execute(
+            select(SecurityEvent.destination_port).where(
+                SecurityEvent.workspace_id == ev.workspace_id,
+                SecurityEvent.source_ip == ev.source_ip,
+                SecurityEvent.destination_port.is_not(None),
+            ).limit(50)
+        ).scalars().all() if p is not None
+    })[:20]
+
+    forensics_out = {
+        **stored_forensics,
+        "source_geo": src_geo,
+        "destination_geo": dst_geo,
+        "open_ports_seen": open_ports,
+        "bytes_received": int(norm.get("bytes_received") or raw.get("bytes_received") or 0),
+        "hostname": ev.hostname or norm.get("hostname"),
+    }
 
     return FlowRecord(
         id=str(ev.id),
@@ -963,6 +1075,7 @@ def get_network_flow_detail(
         bytes_sent=int(norm.get("bytes_sent") or raw.get("bytes_sent") or 0),
         packet_count=int(norm.get("packet_count") or raw.get("packet_count") or 1),
         reasons=reasons,
+        forensics=forensics_out,
     )
 
 
