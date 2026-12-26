@@ -25,7 +25,11 @@ import {
   AlertTriangle,
   Code2,
   Cpu,
+  Copy,
+  ExternalLink,
+  CheckCircle2,
 } from "lucide-react";
+import type { EventExplanationResponse } from "@/types/eventExplanation";
 import { Button } from "@/components/ui/Button";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/Card";
 import { Spinner } from "@/components/ui/Spinner";
@@ -203,11 +207,16 @@ export default function AIInvestigation() {
     enabled: Boolean(networkEventId) && activeDomain === "network",
   });
 
-  const { data: logForensics, isLoading: loadingLogForensics } = useQuery<any>({
+  const {
+    data: logForensics,
+    isLoading: loadingLogForensics,
+    isFetching: fetchingLogForensics,
+    refetch: refetchLogForensics,
+  } = useQuery<EventExplanationResponse | null>({
     queryKey: ["analyst-workbench-log-forensics", logEventId],
     queryFn: async () => {
       if (!logEventId) return null;
-      const res = await api.get<any>(`/events/${logEventId}/explanation`);
+      const res = await api.get<EventExplanationResponse>(`/events/${logEventId}/explanation`);
       return res.data;
     },
     enabled: Boolean(logEventId) && activeDomain === "log",
@@ -737,57 +746,258 @@ export default function AIInvestigation() {
             </Card>
           )}
 
-          {/* Detailed Technical Log Investigation Workbench */}
+          {/* Detailed Technical Log & System Auth Investigation Report */}
           {activeDomain === "log" && logEventId && (
             <Card className="lg:col-span-3 bg-slate-900 border-slate-800">
               <CardHeader className="border-b border-slate-800/80 pb-4">
                 <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                   <div>
-                    <span className="text-[10px] font-mono uppercase tracking-wider text-emerald-400">
-                      Technical Log Forensics • Event {logEventId.slice(0, 8)}
-                    </span>
-                    <CardTitle className="text-lg text-slate-100 mt-1 flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-[10px] font-mono uppercase tracking-wider text-emerald-400">
+                        Technical Log &amp; Auth Forensics • Event {logEventId.slice(0, 8)}
+                      </span>
+                      {logForensics?.original_event_id && (
+                        <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">
+                          Event ID {logForensics.original_event_id}
+                        </span>
+                      )}
+                      {logForensics?.definition_status && (
+                        <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded bg-cyan-500/10 text-cyan-300 border border-cyan-500/30">
+                          {String(logForensics.definition_status).replace(/_/g, " ")}
+                        </span>
+                      )}
+                    </div>
+                    <CardTitle className="text-lg text-slate-100 mt-1.5 flex items-center gap-2">
                       <Terminal size={18} className="text-emerald-400" />
                       {logForensics?.title || caseDetail?.context?.log_filename || "Log Investigation"}
                     </CardTitle>
+                    {logForensics?.short_description && (
+                      <p className="text-xs text-slate-400 mt-1">{logForensics.short_description}</p>
+                    )}
                   </div>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={handleDownloadLogFile}
-                    className="border-slate-700 text-slate-200 hover:bg-slate-800 text-xs"
-                  >
-                    <Download size={13} className="mr-1.5" />
-                    Download Log File ({caseDetail?.context?.log_filename || "artifact"})
-                  </Button>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={handleDownloadLogFile}
+                      className="border-slate-700 text-slate-200 hover:bg-slate-800 text-xs"
+                    >
+                      <Download size={13} className="mr-1.5" />
+                      Download Log ({caseDetail?.context?.log_filename || "artifact"})
+                    </Button>
+                    <Button
+                      size="sm"
+                      onClick={() => refetchLogForensics()}
+                      disabled={fetchingLogForensics}
+                      className="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs"
+                    >
+                      <RefreshCw size={13} className={`mr-1.5 ${fetchingLogForensics ? "animate-spin" : ""}`} />
+                      {fetchingLogForensics ? "Refreshing..." : "Refresh Forensics"}
+                    </Button>
+                  </div>
                 </div>
               </CardHeader>
-              <CardContent className="p-5 space-y-4 text-xs">
+
+              <CardContent className="p-5 space-y-5 text-xs">
                 {loadingLogForensics || !logForensics ? (
-                  <div className="py-8 text-center">
-                    <Spinner label="Loading technical log telemetry..." />
+                  <div className="py-10 text-center">
+                    <Spinner label="Loading technical log & auth forensics..." />
                   </div>
                 ) : (
-                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                    <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-2">
-                      <h4 className="font-bold text-slate-200">Forensic Summary &amp; MITRE ATT&amp;CK</h4>
-                      <p className="text-slate-400">{logForensics.short_description || logForensics.simple_view?.what_happened}</p>
-                      <dl className="grid grid-cols-3 gap-y-1 text-[11px] font-mono pt-2">
-                        <dt className="text-slate-500">Severity:</dt>
-                        <dd className="col-span-2 text-rose-400 uppercase font-bold">{logForensics.severity}</dd>
-                        <dt className="text-slate-500">Host:</dt>
-                        <dd className="col-span-2 text-slate-200">{logForensics.device_name}</dd>
-                        <dt className="text-slate-500">SHA-256:</dt>
-                        <dd className="col-span-2 text-slate-400 break-all">{caseDetail?.context?.sha256 || "N/A"}</dd>
-                      </dl>
+                  <>
+                    {/* Top 4-Card Telemetry Strip */}
+                    <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                      <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800">
+                        <p className="text-[10px] font-mono uppercase text-slate-500">Severity &amp; Threat</p>
+                        <p className={`text-base font-black uppercase mt-1 ${
+                          logForensics.severity === "critical" || logForensics.severity === "high"
+                            ? "text-rose-400"
+                            : logForensics.severity === "medium"
+                            ? "text-amber-400"
+                            : "text-emerald-400"
+                        }`}>
+                          {logForensics.severity}
+                        </p>
+                        <p className="text-[10px] font-mono text-slate-400 mt-0.5 uppercase">
+                          {String(logForensics.threat_status || "unknown").replace(/_/g, " ")}
+                        </p>
+                      </div>
+                      <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800">
+                        <p className="text-[10px] font-mono uppercase text-slate-500">Assessment</p>
+                        <p className="text-base font-black uppercase text-cyan-400 mt-1">
+                          {String(logForensics.assessment || "unclassified").replace(/_/g, " ")}
+                        </p>
+                        <p className="text-[10px] font-mono text-slate-400 mt-0.5 uppercase">
+                          Category: {logForensics.category}
+                        </p>
+                      </div>
+                      <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800">
+                        <p className="text-[10px] font-mono uppercase text-slate-500">Host &amp; Channel</p>
+                        <p className="text-sm font-bold font-mono text-slate-100 mt-1 truncate">
+                          {logForensics.device_name || "unknown"}
+                        </p>
+                        <p className="text-[10px] font-mono text-slate-400 mt-0.5 truncate">
+                          {logForensics.simple_view?.where?.channel || "System / Security"}
+                        </p>
+                      </div>
+                      <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800">
+                        <p className="text-[10px] font-mono uppercase text-slate-500">Event Timestamp</p>
+                        <p className="text-xs font-bold font-mono text-slate-100 mt-1">
+                          {logForensics.event_time_formatted || logForensics.simple_view?.when?.timestamp_formatted}
+                        </p>
+                        <p className="text-[10px] font-mono text-slate-400 mt-0.5">
+                          {logForensics.relative_time || ""} ({logForensics.simple_view?.when?.timezone || "UTC"})
+                        </p>
+                      </div>
                     </div>
+
+                    {/* Identity & Source Forensics + MITRE ATT&CK */}
+                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                      <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-2.5">
+                        <h4 className="font-bold text-slate-200 flex items-center gap-2">
+                          <ShieldCheck size={14} className="text-emerald-400" />
+                          Identity, Source &amp; Process Context
+                        </h4>
+                        <dl className="grid grid-cols-3 gap-y-1.5 text-[11px] font-mono">
+                          <dt className="text-slate-500">Account:</dt>
+                          <dd className="col-span-2 text-slate-200 break-all">
+                            {logForensics.simple_view?.who?.account_name || "N/A"}
+                            {logForensics.simple_view?.who?.account_type ? ` (${logForensics.simple_view.who.account_type})` : ""}
+                          </dd>
+                          <dt className="text-slate-500">Initiating User:</dt>
+                          <dd className="col-span-2 text-slate-300 break-all">{logForensics.simple_view?.who?.initiating_user || "N/A"}</dd>
+                          <dt className="text-slate-500">Target User:</dt>
+                          <dd className="col-span-2 text-slate-300 break-all">{logForensics.simple_view?.who?.target_user || "N/A"}</dd>
+                          <dt className="text-slate-500">Domain / SID:</dt>
+                          <dd className="col-span-2 text-slate-400 break-all">
+                            {logForensics.simple_view?.who?.domain || "N/A"} / {logForensics.simple_view?.who?.user_sid || "N/A"}
+                          </dd>
+                          <dt className="text-slate-500">Source IP:</dt>
+                          <dd className="col-span-2 text-amber-300 break-all">{logForensics.simple_view?.where?.source_ip || "Local / N/A"}</dd>
+                          <dt className="text-slate-500">Workstation:</dt>
+                          <dd className="col-span-2 text-slate-300 break-all">{logForensics.simple_view?.where?.source_workstation || logForensics.device_name}</dd>
+                          <dt className="text-slate-500">Process Path:</dt>
+                          <dd className="col-span-2 text-slate-300 break-all">{logForensics.simple_view?.where?.process_path || "N/A"}</dd>
+                          <dt className="text-slate-500">File SHA-256:</dt>
+                          <dd className="col-span-2 text-slate-400 break-all">{caseDetail?.context?.sha256 || evidence[0]?.content_hash || "N/A"}</dd>
+                        </dl>
+                      </div>
+
+                      <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-2.5">
+                        <h4 className="font-bold text-slate-200 flex items-center gap-2">
+                          <Cpu size={14} className="text-cyan-400" />
+                          MITRE ATT&amp;CK &amp; Detection Rule
+                        </h4>
+                        {logForensics.analyst_view?.mitre_attack ? (
+                          <div className="p-3 rounded-lg bg-slate-900 border border-slate-800 space-y-1.5 text-[11px]">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-mono font-bold text-cyan-400">
+                                {logForensics.analyst_view.mitre_attack.technique_id} — {logForensics.analyst_view.mitre_attack.technique_name}
+                              </span>
+                              {logForensics.analyst_view.mitre_attack.url && (
+                                <a
+                                  href={logForensics.analyst_view.mitre_attack.url}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="text-cyan-400 hover:underline inline-flex items-center gap-1 shrink-0"
+                                >
+                                  MITRE <ExternalLink size={11} />
+                                </a>
+                              )}
+                            </div>
+                            <p className="text-slate-400 font-mono">Tactic: {logForensics.analyst_view.mitre_attack.tactic}</p>
+                            {logForensics.analyst_view.mitre_attack.mapping_reason && (
+                              <p className="text-slate-300">{logForensics.analyst_view.mitre_attack.mapping_reason}</p>
+                            )}
+                            {logForensics.analyst_view.mitre_attack.supporting_evidence && (
+                              <p className="text-amber-300 font-mono text-[10px]">
+                                Evidence: {logForensics.analyst_view.mitre_attack.supporting_evidence}
+                              </p>
+                            )}
+                          </div>
+                        ) : (
+                          <p className="text-slate-500 text-[11px]">No MITRE ATT&amp;CK technique mapped for this event.</p>
+                        )}
+                        {logForensics.analyst_view?.detection_rule && (
+                          <div className="p-2.5 rounded-lg bg-slate-900 border border-slate-800 text-[11px]">
+                            <span className="text-slate-500 font-mono uppercase text-[10px]">Detection Rule</span>
+                            <p className="text-emerald-300 font-mono mt-0.5">{logForensics.analyst_view.detection_rule}</p>
+                          </div>
+                        )}
+                        {logForensics.simple_view?.why_it_matters && (
+                          <p className="text-slate-400 text-[11px] leading-relaxed">
+                            <span className="font-semibold text-slate-200">Forensic Impact: </span>
+                            {logForensics.simple_view.why_it_matters}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Decoded Technical Properties & Recommended Actions */}
+                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                      <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-2">
+                        <h4 className="font-bold text-slate-200 flex items-center gap-2">
+                          <Code2 size={14} className="text-cyan-400" />
+                          Decoded Technical Properties
+                        </h4>
+                        {Object.keys(logForensics.analyst_view?.technical_properties || {}).length === 0 ? (
+                          <p className="text-slate-500 text-[11px]">No decoded technical properties recorded.</p>
+                        ) : (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px] font-mono max-h-52 overflow-y-auto">
+                            {Object.entries(logForensics.analyst_view.technical_properties).map(([k, v]) => (
+                              <div key={k} className="px-2.5 py-1.5 rounded bg-slate-900 border border-slate-800 flex flex-col">
+                                <span className="text-[10px] text-slate-500 truncate">{k}</span>
+                                <span className="text-slate-200 break-all">{typeof v === "object" ? JSON.stringify(v) : String(v)}</span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-2">
+                        <h4 className="font-bold text-slate-200 flex items-center gap-2">
+                          <CheckCircle2 size={14} className="text-emerald-400" />
+                          Analyst Containment &amp; Next Steps
+                        </h4>
+                        {(logForensics.simple_view?.what_should_i_do || []).length === 0 ? (
+                          <p className="text-slate-500 text-[11px]">No remediation steps listed.</p>
+                        ) : (
+                          <ul className="space-y-1.5 text-[11px] text-slate-300">
+                            {logForensics.simple_view.what_should_i_do.map((step, i) => (
+                              <li key={i} className="p-2 rounded bg-slate-900 border border-slate-800 flex items-start gap-2">
+                                <span className="font-mono text-emerald-400 font-bold">{i + 1}.</span>
+                                <span>{step}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Full Raw Event Payload */}
                     <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-2">
-                      <h4 className="font-bold text-slate-200">Raw Log Payload</h4>
-                      <pre className="p-3 rounded-lg bg-slate-900 border border-slate-800 font-mono text-[11px] text-slate-300 max-h-56 overflow-auto whitespace-pre-wrap break-all">
+                      <div className="flex items-center justify-between">
+                        <h4 className="font-bold text-slate-200 flex items-center gap-2">
+                          <FileText size={14} className="text-cyan-400" />
+                          Full Raw Log Payload (JSON)
+                        </h4>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => {
+                            navigator.clipboard.writeText(JSON.stringify(logForensics.analyst_view?.raw_payload || {}, null, 2));
+                            toast.success("Raw log payload copied to clipboard");
+                          }}
+                          className="border-slate-700 text-slate-300 hover:bg-slate-800 text-[11px] h-7 px-2.5"
+                        >
+                          <Copy size={11} className="mr-1" /> Copy JSON
+                        </Button>
+                      </div>
+                      <pre className="p-3 rounded-lg bg-slate-900 border border-slate-800 font-mono text-[11px] text-slate-300 max-h-64 overflow-auto whitespace-pre-wrap break-all">
                         {JSON.stringify(logForensics.analyst_view?.raw_payload || {}, null, 2)}
                       </pre>
                     </div>
-                  </div>
+                  </>
                 )}
               </CardContent>
             </Card>
