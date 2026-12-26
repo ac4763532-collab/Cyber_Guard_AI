@@ -286,7 +286,7 @@ def decode_uploaded_text(raw_bytes: bytes, filename: str = "") -> tuple[str, str
                         detail="The uploaded ZIP archive is empty.",
                     )
                 preferred = next(
-                    (m for m in members if m.lower().endswith((".evtx", ".csv", ".json", ".log", ".txt"))),
+                    (m for m in members if m.lower().endswith((".evtx", ".pcap", ".pcapng", ".csv", ".json", ".log", ".txt"))),
                     members[0],
                 )
                 raw_bytes = zf.read(preferred)

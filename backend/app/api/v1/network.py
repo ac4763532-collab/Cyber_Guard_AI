@@ -502,7 +502,140 @@ def trigger_network_scan(
     }
 
 
-def _parse_network_flows(text: str, filename: str = "") -> list[NetworkFlowItem]:
+def _decode_ipv4_packet(pkt: bytes, linktype: int) -> Optional[IngestFlowItem]:
+    """Decode an Ethernet/Raw-IP/Linux-SLL packet into a NetworkFlowItem."""
+    import socket
+    import struct
+
+    offset = 0
+    if linktype == 1:  # Ethernet
+        if len(pkt) < 14:
+            return None
+        eth_type = struct.unpack("!H", pkt[12:14])[0]
+        offset = 14
+        if eth_type == 0x8100 and len(pkt) >= 18:  # VLAN 802.1Q
+            eth_type = struct.unpack("!H", pkt[16:18])[0]
+            offset = 18
+        if eth_type != 0x0800:  # IPv4 only
+            return None
+    elif linktype == 113:  # Linux cooked SLL
+        if len(pkt) < 16:
+            return None
+        eth_type = struct.unpack("!H", pkt[14:16])[0]
+        offset = 16
+        if eth_type != 0x0800:
+            return None
+    elif linktype != 101:  # 101 = Raw IP
+        # Heuristic: check if starts with IPv4 version 4
+        if len(pkt) >= 20 and (pkt[0] >> 4) == 4:
+            offset = 0
+        else:
+            return None
+
+    if len(pkt) < offset + 20:
+        return None
+    ver_ihl = pkt[offset]
+    if (ver_ihl >> 4) != 4:
+        return None
+    ihl = (ver_ihl & 0x0F) * 4
+    if ihl < 20 or len(pkt) < offset + ihl:
+        return None
+
+    total_len = struct.unpack("!H", pkt[offset + 2 : offset + 4])[0]
+    proto_num = pkt[offset + 9]
+    src_ip = socket.inet_ntoa(pkt[offset + 12 : offset + 16])
+    dst_ip = socket.inet_ntoa(pkt[offset + 16 : offset + 20])
+
+    l4_offset = offset + ihl
+    src_port = 0
+    dst_port = 0
+    proto_name = "OTHER"
+    if proto_num == 6 and len(pkt) >= l4_offset + 4:
+        proto_name = "TCP"
+        src_port, dst_port = struct.unpack("!HH", pkt[l4_offset : l4_offset + 4])
+    elif proto_num == 17 and len(pkt) >= l4_offset + 4:
+        proto_name = "UDP"
+        src_port, dst_port = struct.unpack("!HH", pkt[l4_offset : l4_offset + 4])
+    elif proto_num == 1:
+        proto_name = "ICMP"
+    else:
+        proto_name = f"IP/{proto_num}"
+
+    return IngestFlowItem(
+        source_ip=src_ip,
+        destination_ip=dst_ip,
+        source_port=src_port,
+        destination_port=dst_port,
+        protocol=proto_name,
+        bytes_total=total_len or len(pkt),
+    )
+
+
+def _parse_pcap_bytes(raw_bytes: bytes, max_flows: int = 200) -> list[IngestFlowItem]:
+    """Parse classic .pcap or .pcapng binary packet captures into IngestFlowItems."""
+    import struct
+
+    flows: list[IngestFlowItem] = []
+    seen_tuples: set[tuple[str, str, int, int, str]] = set()
+    if len(raw_bytes) < 24:
+        return flows
+
+    magic = raw_bytes[:4]
+    # Classic PCAP
+    if magic in (b"\xd4\xc3\xb2\xa1", b"\x4d\x3c\xb2\xa1", b"\xa1\xb2\xc3\xd4", b"\xa1\xb2\x3c\x4d"):
+        endian = "<" if magic in (b"\xd4\xc3\xb2\xa1", b"\x4d\x3c\xb2\xa1") else ">"
+        _, _, _, _, _, _, linktype = struct.unpack(f"{endian}IHHIIII", raw_bytes[:24])
+        pos = 24
+        while pos + 16 <= len(raw_bytes) and len(flows) < max_flows:
+            _, _, incl_len, _ = struct.unpack(f"{endian}IIII", raw_bytes[pos : pos + 16])
+            pos += 16
+            if incl_len <= 0 or pos + incl_len > len(raw_bytes):
+                break
+            pkt = raw_bytes[pos : pos + incl_len]
+            pos += incl_len
+            item = _decode_ipv4_packet(pkt, linktype)
+            if item is not None:
+                key = (item.source_ip, item.destination_ip, item.source_port, item.destination_port, item.protocol)
+                if key not in seen_tuples:
+                    seen_tuples.add(key)
+                    flows.append(item)
+        return flows
+
+    # PCAPNG
+    if magic == b"\x0a\x0d\x0d\x0a":
+        pos = 0
+        linktype = 1
+        while pos + 12 <= len(raw_bytes) and len(flows) < max_flows:
+            block_type, block_len = struct.unpack("<II", raw_bytes[pos : pos + 8])
+            if block_len < 12 or pos + block_len > len(raw_bytes):
+                break
+            if block_type == 0x00000001 and block_len >= 20:  # IDB
+                linktype = struct.unpack("<H", raw_bytes[pos + 8 : pos + 10])[0]
+            elif block_type == 0x00000006 and block_len >= 32:  # EPB
+                cap_len = struct.unpack("<I", raw_bytes[pos + 20 : pos + 24])[0]
+                pkt = raw_bytes[pos + 28 : pos + 28 + cap_len]
+                item = _decode_ipv4_packet(pkt, linktype)
+                if item is not None:
+                    key = (item.source_ip, item.destination_ip, item.source_port, item.destination_port, item.protocol)
+                    if key not in seen_tuples:
+                        seen_tuples.add(key)
+                        flows.append(item)
+            elif block_type == 0x00000003 and block_len >= 16:  # SPB
+                cap_len = struct.unpack("<I", raw_bytes[pos + 8 : pos + 12])[0]
+                pkt = raw_bytes[pos + 12 : pos + 12 + cap_len]
+                item = _decode_ipv4_packet(pkt, linktype)
+                if item is not None:
+                    key = (item.source_ip, item.destination_ip, item.source_port, item.destination_port, item.protocol)
+                    if key not in seen_tuples:
+                        seen_tuples.add(key)
+                        flows.append(item)
+            pos += block_len
+        return flows
+
+    return flows
+
+
+def _parse_network_flows(text: str, filename: str = "") -> list[IngestFlowItem]:
     """Parse uploaded JSON, CSV, or line-delimited network flow records."""
     stripped = text.strip()
     if not stripped:
@@ -558,7 +691,7 @@ def _parse_network_flows(text: str, filename: str = "") -> list[NetworkFlowItem]
                     "protocol": parts[2] if len(parts) > 2 else "TCP",
                 })
 
-    flows: list[NetworkFlowItem] = []
+    flows: list[IngestFlowItem] = []
     for item in raw_items[:200]:
         try:
             flows.append(NetworkFlowItem(
@@ -587,17 +720,30 @@ async def upload_network_flows(
 
     content = ""
     filename = ""
+    flows: list[IngestFlowItem] = []
     if file is not None:
         raw_bytes = await file.read()
-        content, filename = decode_uploaded_text(raw_bytes, file.filename or "")
+        filename = file.filename or ""
+        pcap_magics = (b"\xd4\xc3\xb2\xa1", b"\x4d\x3c\xb2\xa1", b"\xa1\xb2\xc3\xd4", b"\xa1\xb2\x3c\x4d", b"\x0a\x0d\x0d\x0a")
+        if raw_bytes[:4] in pcap_magics or filename.lower().endswith((".pcap", ".pcapng")):
+            flows = _parse_pcap_bytes(raw_bytes)
+        else:
+            content, filename = decode_uploaded_text(raw_bytes, filename)
+            if filename.lower().endswith((".pcap", ".pcapng")) and raw_bytes.startswith(b"PK\x03\x04"):
+                import io as _io
+                import zipfile
+                with zipfile.ZipFile(_io.BytesIO(raw_bytes)) as zf:
+                    flows = _parse_pcap_bytes(zf.read(filename))
+            else:
+                flows = _parse_network_flows(content, filename)
     elif raw_flows:
         content = raw_flows.replace("\x00", "")
+        flows = _parse_network_flows(content, filename)
 
-    flows = _parse_network_flows(content, filename)
     if not flows:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="No valid network flows found. Upload a .json or .csv file, or paste flow records.",
+            detail="No valid network flows found. Upload a .pcap, .pcapng, .json, .csv, or .zip file, or paste flow records.",
         )
 
     batch_req = IngestFlowBatchRequest(sensor_id=None, flows=flows)

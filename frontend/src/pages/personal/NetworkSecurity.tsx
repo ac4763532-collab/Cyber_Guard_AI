@@ -502,7 +502,7 @@ export default function NetworkSecurity() {
               Upload Network Traffic Data
             </ModalTitle>
             <ModalDescription>
-              Upload a .json or .csv network flow file, or paste connection records below.
+              Upload a .pcap, .pcapng, .json, .csv, or .zip network capture file, or paste connection records below.
             </ModalDescription>
           </ModalHeader>
 
@@ -518,7 +518,7 @@ export default function NetworkSecurity() {
                 const formData = new FormData();
                 if (uploadFile) formData.append("file", uploadFile);
                 if (rawFlowsText.trim()) formData.append("raw_flows", rawFlowsText.trim());
-                const { data: res } = await api.post("/network/upload", formData);
+                const { data: res } = await api.post("/network/upload", formData, { timeout: 60000 });
                 toast.success(res?.message || "Network data uploaded and analyzed!");
                 setShowUploadModal(false);
                 setUploadFile(null);
@@ -536,11 +536,11 @@ export default function NetworkSecurity() {
           >
             <div>
               <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                Network Flow File (.json, .csv)
+                Network Capture / Flow File (.pcap, .pcapng, .json, .csv, .zip)
               </label>
               <input
                 type="file"
-                accept=".json,.csv,.txt"
+                accept=".pcap,.pcapng,.json,.csv,.txt,.zip,.gz"
                 onChange={(e) => setUploadFile(e.target.files?.[0] || null)}
                 className="w-full text-xs text-slate-300 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-cyan-500/15 file:text-cyan-400 hover:file:bg-cyan-500/25 bg-slate-950 border border-slate-800 rounded-lg p-2"
               />
