@@ -527,7 +527,7 @@ export default function NetworkSecurity() {
                   plainReasons.push("This connection used a port commonly linked to remote-control malware.");
                 } else if (lower.includes("exfiltration")) {
                   plainReasons.push("An unusually large amount of data was sent out from this device.");
-                } else if (lower.includes("suspicious_outbound") || lower.includes("raw ip")) {
+                } else if (lower.includes("suspicious_outbound") || lower.includes("raw_ip_destination") || lower.includes("raw ip")) {
                   plainReasons.push("This connection went directly to a numbered internet address instead of a named website.");
                 } else {
                   plainReasons.push(r);

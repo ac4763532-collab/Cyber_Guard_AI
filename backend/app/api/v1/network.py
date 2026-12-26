@@ -204,10 +204,13 @@ def list_network_flows(
         ml_threat = norm.get("ml_threat") or {}
         ev_findings = findings_by_ev.get(ev.id, [])
 
-        risk_score = float(
-            ml_threat.get("risk_score")
-            or (85.0 if ev.severity == EventSeverity.HIGH else 95.0 if ev.severity == EventSeverity.CRITICAL else 45.0 if ev.severity == EventSeverity.MEDIUM else 8.0)
+        sev_floor = (
+            92.0 if ev.severity == EventSeverity.CRITICAL else
+            80.0 if ev.severity == EventSeverity.HIGH else
+            45.0 if ev.severity == EventSeverity.MEDIUM else
+            8.0
         )
+        risk_score = max(float(ml_threat.get("risk_score") or 0.0), sev_floor)
         attack_type = str(ml_threat.get("attack_type") or (ev_findings[0].rule_id if ev_findings else "benign"))
         bytes_sent = int(norm.get("bytes_sent") or raw.get("bytes_sent") or 0)
         pkt_count = int(norm.get("packet_count") or raw.get("packet_count") or 1)
@@ -1033,10 +1036,13 @@ def get_network_flow_detail(
     ev_findings = list(
         db.execute(select(AgentFinding).where(AgentFinding.primary_event_id == ev.id)).scalars().all()
     )
-    risk_score = float(
-        ml_threat.get("risk_score")
-        or (85.0 if ev.severity == EventSeverity.HIGH else 95.0 if ev.severity == EventSeverity.CRITICAL else 45.0 if ev.severity == EventSeverity.MEDIUM else 8.0)
+    sev_floor = (
+        92.0 if ev.severity == EventSeverity.CRITICAL else
+        80.0 if ev.severity == EventSeverity.HIGH else
+        45.0 if ev.severity == EventSeverity.MEDIUM else
+        8.0
     )
+    risk_score = max(float(ml_threat.get("risk_score") or 0.0), sev_floor)
     attack_type = str(ml_threat.get("attack_type") or (ev_findings[0].rule_id if ev_findings else "benign"))
     reasons = [str(f.title or f.description) for f in ev_findings if (f.title or f.description)]
     if not reasons and attack_type != "benign":

@@ -436,8 +436,14 @@ class SuspiciousOutboundRule(BaseRule):
 
         reasons: list[str] = []
 
-        # Destination raw IP (skip private/local IPs — inbound return traffic to your own device)
-        if event.destination_ip and not event.domain and not _is_private_ip(event.destination_ip):
+        # Destination raw IP (skip private IPs and standard web/DNS/NTP ports in packet captures)
+        standard_ports = {53, 80, 123, 443, 8080, 8443}
+        if (
+            event.destination_ip
+            and not event.domain
+            and not _is_private_ip(event.destination_ip)
+            and event.destination_port not in standard_ports
+        ):
             if _is_raw_ip(event.destination_ip):
                 reasons.append("raw_ip_destination")
 
