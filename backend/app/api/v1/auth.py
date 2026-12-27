@@ -545,44 +545,31 @@ def login(
     )
 
     target_role = (body.target_role or "").lower().strip()
-    if target_role == "organization":
+    if target_role in ("organization", "org_admin"):
         target_role = "organizer"
 
-    # Respect the portal role the user is logging into
-    if target_role == "analyst":
-        from app.models.analyst import AnalystProfile
-        analyst_profile = db.execute(
-            select(AnalystProfile).where(AnalystProfile.user_id == user.id)
-        ).scalar_one_or_none()
-        user.role = "analyst"
-        if not analyst_profile:
-            profile = AnalystProfile.build_application(
-                user_id=user.id,
-                display_name=user.full_name or "Security Analyst",
-                specializations=["Incident Response", "Threat Hunting"],
-                headline="Cybersecurity Analyst",
-                bio="Verified security analyst performing SOC investigations.",
-                hourly_rate_cents=8500,
-                certifications=[{"name": "Security Analyst"}],
-                verification_documents=[],
-            )
-            profile.verification_status = AnalystVerificationStatus.VERIFIED
-            profile.available_for_hire = True
-            db.add(profile)
-        else:
-            analyst_profile.verification_status = AnalystVerificationStatus.VERIFIED
-            analyst_profile.available_for_hire = True
-    elif target_role in ("organizer", "org_admin"):
-        user.role = target_role
-    elif target_role == "individual":
-        user.role = "individual"
-    else:
-        from app.models.analyst import AnalystProfile
-        analyst_profile = db.execute(
-            select(AnalystProfile).where(AnalystProfile.user_id == user.id)
-        ).scalar_one_or_none()
-        if analyst_profile is not None:
-            user.role = "analyst"
+    actual_role = (user.role or "individual").lower().strip()
+    actual_portal = (
+        "organizer" if actual_role in ("organizer", "org_admin", "organization")
+        else actual_role
+    )
+
+    # Enforce strict portal isolation: users can only sign in to their own role's portal
+    if target_role and actual_role != "admin" and target_role != actual_portal:
+        portal_labels = {
+            "individual": "Individual",
+            "analyst": "Security Analyst",
+            "organizer": "Organization",
+        }
+        actual_label = portal_labels.get(actual_portal, actual_portal.title())
+        target_label = portal_labels.get(target_role, target_role.title())
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                f"This account is registered as {actual_label} and cannot sign in to the "
+                f"{target_label} portal. Please select the {actual_label} portal."
+            ),
+        )
 
     tokens = build_token_response(
         user_id=user.id,
@@ -694,56 +681,18 @@ def get_me(
 @router.post(
     "/switch-role",
     response_model=TokenResponse,
-    status_code=status.HTTP_200_OK,
-    summary="Switch active workspace role (individual, analyst, organizer)",
+    status_code=status.HTTP_403_FORBIDDEN,
+    summary="Role switching is disabled",
 )
 def switch_role(
     body: SwitchRoleRequest,
     current_user: CurrentActiveUser,
     db: DBDep,
 ) -> TokenResponse:
-    target_role = body.role.lower().strip()
-    if target_role == "organization":
-        target_role = "organizer"
-
-    if target_role not in ("individual", "analyst", "organizer", "org_admin"):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Invalid role: {target_role}. Must be individual, analyst, or organizer.",
-        )
-
-    current_user.role = target_role
-    if target_role == "analyst":
-        from app.models.analyst import AnalystProfile
-        existing = db.execute(
-            select(AnalystProfile).where(AnalystProfile.user_id == current_user.id)
-        ).scalar_one_or_none()
-        if not existing:
-            profile = AnalystProfile.build_application(
-                user_id=current_user.id,
-                display_name=current_user.full_name or "Security Analyst",
-                specializations=["Incident Response", "Threat Hunting"],
-                headline="Cybersecurity Analyst",
-                bio="Verified security analyst performing SOC investigations.",
-                hourly_rate_cents=8500,
-                certifications=[{"name": "Security Analyst"}],
-                verification_documents=[],
-            )
-            profile.verification_status = AnalystVerificationStatus.VERIFIED
-            profile.available_for_hire = True
-            db.add(profile)
-
-    tokens = build_token_response(
-        user_id=current_user.id,
-        extra_claims={"role": current_user.role, "public_user_id": current_user.public_user_id},
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Account role switching is disabled. Please sign in with the appropriate account.",
     )
-    db.commit()
-
-    logger.info(
-        "User switched active role",
-        extra={"user_id": str(current_user.id), "new_role": current_user.role},
-    )
-    return tokens
 
 
 # ============================================================================

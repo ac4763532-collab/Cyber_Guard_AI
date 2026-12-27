@@ -34,7 +34,7 @@ export function ProtectedRoute({ children, allowedRoles }: ProtectedRouteProps) 
       if (userRole === "analyst") {
         return <Navigate to="/analyst/dashboard" replace />;
       }
-      if (userRole === "organizer" || userRole === "org_admin") {
+      if (userRole === "organizer" || userRole === "org_admin" || userRole === "organization") {
         return <Navigate to="/organization/dashboard" replace />;
       }
       return <Navigate to="/personal/dashboard" replace />;

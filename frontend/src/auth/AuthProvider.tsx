@@ -29,7 +29,6 @@ export interface AuthContextType {
   isLoading: boolean;
   login: (email: string, password: string, targetRole?: string) => Promise<User>;
   register: (email: string, password: string, fullName?: string, role?: string) => Promise<User>;
-  switchRole: (newRole: string) => Promise<User>;
   logout: () => void;
 }
 
@@ -117,19 +116,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return userProfile;
   };
 
-  // ── Switch Workspace Role action ──────────────────────────────────────
-  const switchRole = async (newRole: string) => {
-    queryClient.clear();
-    const { data: tokens } = await api.post<TokenResponse>("/auth/switch-role", {
-      role: newRole,
-    });
-
-    tokenStore.set(tokens.access_token, tokens.refresh_token);
-    const { data: userProfile } = await api.get<User>("/auth/me");
-    setUser(userProfile);
-    return userProfile;
-  };
-
   // ── Register action ───────────────────────────────────────────────────
   const register = async (email: string, password: string, fullName?: string, role?: string) => {
     queryClient.clear();
@@ -172,7 +158,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         isLoading,
         login,
         register,
-        switchRole,
         logout,
       }}
     >

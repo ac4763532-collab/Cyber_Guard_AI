@@ -203,12 +203,12 @@ export default function Login() {
       const loggedInUser = await login(data.email, data.password, selectedPortal);
       toast.success(`Welcome back to CyberGuard!`);
 
-      const effectiveRole = (loggedInUser?.role || selectedPortal || "individual").toLowerCase();
+      const effectiveRole = (loggedInUser?.role || "individual").toLowerCase();
 
-      // Route directly based on user's authorized role and selected portal
-      if (selectedPortal === "analyst" || effectiveRole === "analyst") {
+      // Route strictly based on the user's authorized role
+      if (effectiveRole === "analyst") {
         navigate("/analyst/dashboard", { replace: true });
-      } else if (selectedPortal === "organizer" || effectiveRole === "organizer" || effectiveRole === "org_admin") {
+      } else if (effectiveRole === "organizer" || effectiveRole === "org_admin" || effectiveRole === "organization") {
         navigate("/organization/dashboard", { replace: true });
       } else {
         // If bounced here with a specific valid personal return destination, honor it
