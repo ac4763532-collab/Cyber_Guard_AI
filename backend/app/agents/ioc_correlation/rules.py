@@ -172,12 +172,39 @@ _NOISY_IOC_VALUES = frozenset({
 })
 
 
+_BOILERPLATE_DOMAINS = (
+    "w3.org",
+    "schema.org",
+    "schemas.microsoft.com",
+    "schemas.openxmlformats.org",
+    "purl.org",
+)
+_STATIC_ASSET_EXTS = (
+    ".dtd",
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".gif",
+    ".svg",
+    ".ico",
+    ".css",
+    ".woff",
+    ".woff2",
+    ".ttf",
+)
+
+
 def _normalize_ioc(val: Any) -> str | None:
-    """Normalize a candidate IOC string and drop noisy/placeholder values."""
+    """Normalize a candidate IOC string and drop noisy/boilerplate values."""
     if not isinstance(val, str):
         return None
     normalized = val.strip().lower()
     if len(normalized) < 3 or normalized in _NOISY_IOC_VALUES:
+        return None
+    if any(b in normalized for b in _BOILERPLATE_DOMAINS):
+        return None
+    base_path = normalized.split("?", 1)[0].split("#", 1)[0]
+    if base_path.endswith(_STATIC_ASSET_EXTS):
         return None
     return normalized
 

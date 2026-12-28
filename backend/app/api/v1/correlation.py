@@ -70,6 +70,39 @@ def _severity_risk_score(severity: EventSeverity, confidence: float) -> int:
     return min(100, base + boost)
 
 
+from urllib.parse import urlparse
+
+
+def _human_indicator(ioc: str) -> str:
+    """Convert raw long URLs into short, readable domain/email labels."""
+    val = (ioc or "").strip()
+    if val.startswith("http://") or val.startswith("https://"):
+        try:
+            host = (urlparse(val).hostname or "").lower()
+            if host.startswith("www."):
+                host = host[4:]
+            if host:
+                return f"{host} (link)"
+        except Exception:
+            pass
+    return val[:48] + "..." if len(val) > 50 else val
+
+
+def _dedup_human_indicators(iocs: list[str], limit: int = 5) -> list[str]:
+    seen: set[str] = set()
+    out: list[str] = []
+    for raw in iocs:
+        if any(b in raw.lower() for b in ("w3.org", ".dtd", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".css")):
+            continue
+        label = _human_indicator(raw)
+        if label and label not in seen:
+            seen.add(label)
+            out.append(label)
+        if len(out) >= limit:
+            break
+    return out
+
+
 def _serialize_chain(db: Session, finding: AgentFinding) -> dict[str, Any]:
     ev_data = finding.evidence if isinstance(finding.evidence, dict) else {}
     shared = list(ev_data.get("shared_indicators") or ev_data.get("pivot_indicators") or [])
@@ -105,12 +138,16 @@ def _serialize_chain(db: Session, finding: AgentFinding) -> dict[str, Any]:
                     "timestamp": cf.first_seen_at.isoformat(),
                 })
 
-    channels_text = " + ".join(channel_labels) if channel_labels else "Multiple Sources"
-    pivots_text = ", ".join(shared[:3]) if shared else "shared threat indicators"
+    channels_text = " and ".join(channel_labels) if channel_labels else "multiple security checks"
+    readable_pivots = _dedup_human_indicators(shared, limit=3)
+    pivots_text = ", ".join(readable_pivots) if readable_pivots else "the same suspicious source"
+    linked_count = int(ev_data.get("contributing_finding_count") or len(timeline))
+
+    plain_title = f"Connected Threat Across {channels_text}"
     plain_summary = (
-        f"CyberGuard AI connected suspicious activity across {channels_text} "
-        f"sharing {pivots_text}. Coordinated multi-channel activity should be "
-        f"reviewed immediately."
+        f"CyberGuard AI found {linked_count or 'multiple'} related security alert(s) across "
+        f"{channels_text} involving {pivots_text}. Because multiple checks flagged the same "
+        f"source, you should review these alerts and avoid clicking links from this sender."
     )
 
     return {
@@ -118,6 +155,7 @@ def _serialize_chain(db: Session, finding: AgentFinding) -> dict[str, Any]:
         "workspace_id": str(finding.workspace_id),
         "rule_id": finding.rule_id,
         "title": finding.title,
+        "plain_title": plain_title,
         "description": finding.description,
         "plain_summary": plain_summary,
         "severity": finding.severity.value,
@@ -125,10 +163,11 @@ def _serialize_chain(db: Session, finding: AgentFinding) -> dict[str, Any]:
         "risk_score": _severity_risk_score(finding.severity, float(finding.confidence or 0.75)),
         "status": finding.status.value,
         "shared_indicators": shared,
+        "display_indicators": _dedup_human_indicators(shared, limit=6),
         "channels": agents,
         "channel_labels": channel_labels,
         "mitre_techniques": list(finding.mitre_techniques or []),
-        "contributing_finding_count": int(ev_data.get("contributing_finding_count") or len(timeline)),
+        "contributing_finding_count": linked_count,
         "timeline": timeline,
         "first_seen_at": finding.first_seen_at.isoformat(),
         "last_seen_at": finding.last_seen_at.isoformat(),

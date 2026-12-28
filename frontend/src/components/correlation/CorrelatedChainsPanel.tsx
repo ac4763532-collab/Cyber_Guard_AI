@@ -32,6 +32,7 @@ export interface CorrelatedChain {
   id: string;
   rule_id: string;
   title: string;
+  plain_title?: string;
   description: string | null;
   plain_summary: string;
   severity: string;
@@ -39,6 +40,7 @@ export interface CorrelatedChain {
   risk_score: number;
   status: string;
   shared_indicators: string[];
+  display_indicators?: string[];
   channels: string[];
   channel_labels: string[];
   mitre_techniques: string[];
@@ -177,17 +179,22 @@ export function CorrelatedChainsPanel({
                         </span>
                       ))}
                     </div>
-                    <p className="text-sm font-bold text-slate-100">{chain.title}</p>
+                    <p className="text-sm font-bold text-slate-100">
+                      {technical ? chain.title : chain.plain_title || chain.title}
+                    </p>
                     <p className="text-xs text-slate-400 line-clamp-2">
                       {technical ? chain.description || chain.plain_summary : chain.plain_summary}
                     </p>
-                    {chain.shared_indicators.length > 0 && (
+                    {(chain.display_indicators || chain.shared_indicators).length > 0 && (
                       <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                        <span className="text-[11px] text-slate-500">Shared indicators:</span>
-                        {chain.shared_indicators.slice(0, 4).map((ioc) => (
+                        <span className="text-[11px] text-slate-500">
+                          {technical ? "Shared indicators:" : "Connected sources:"}
+                        </span>
+                        {(chain.display_indicators || chain.shared_indicators).slice(0, 4).map((ioc) => (
                           <code
                             key={ioc}
-                            className="text-[11px] px-1.5 py-0.5 rounded bg-slate-900 text-cyan-300 border border-slate-800"
+                            title={ioc}
+                            className="text-[11px] px-2 py-0.5 rounded bg-slate-900 text-cyan-300 border border-slate-800 max-w-[240px] truncate"
                           >
                             {ioc}
                           </code>
@@ -214,7 +221,7 @@ export function CorrelatedChainsPanel({
                 <div className="flex items-center gap-2">
                   <ShieldAlert className="w-5 h-5 text-rose-400" />
                   <h3 className="text-lg font-bold text-slate-100">
-                    {selectedChain.title}
+                    {technical ? selectedChain.title : selectedChain.plain_title || selectedChain.title}
                   </h3>
                 </div>
                 <p className="text-xs text-slate-400 mt-1">
@@ -253,13 +260,17 @@ export function CorrelatedChainsPanel({
 
               <div>
                 <p className="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2">
-                  Shared Pivot Indicators
+                  {technical ? "Shared Pivot Indicators" : "Connected Senders & Websites"}
                 </p>
                 <div className="flex flex-wrap gap-2">
-                  {selectedChain.shared_indicators.map((ioc) => (
+                  {(technical
+                    ? selectedChain.shared_indicators
+                    : selectedChain.display_indicators || selectedChain.shared_indicators
+                  ).map((ioc) => (
                     <code
                       key={ioc}
-                      className="text-xs px-2.5 py-1 rounded-lg bg-slate-950 border border-cyan-500/30 text-cyan-300"
+                      title={ioc}
+                      className="text-xs px-2.5 py-1 rounded-lg bg-slate-950 border border-cyan-500/30 text-cyan-300 max-w-full truncate"
                     >
                       {ioc}
                     </code>
@@ -267,7 +278,18 @@ export function CorrelatedChainsPanel({
                 </div>
               </div>
 
-              {selectedChain.mitre_techniques.length > 0 && (
+              {!technical && (
+                <div className="p-3.5 rounded-xl bg-emerald-500/5 border border-emerald-500/20 space-y-1.5">
+                  <p className="text-xs font-bold text-emerald-300">What Should You Do?</p>
+                  <ul className="text-xs text-slate-300 space-y-1 list-disc list-inside">
+                    <li>Do not click links or download attachments from the listed sender or website.</li>
+                    <li>Check your Email Security and Alerts pages for the individual messages.</li>
+                    <li>If you are unsure whether this is safe, share it with a Security Analyst.</li>
+                  </ul>
+                </div>
+              )}
+
+              {technical && selectedChain.mitre_techniques.length > 0 && (
                 <div>
                   <p className="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2">
                     MITRE ATT&CK Techniques
@@ -280,6 +302,32 @@ export function CorrelatedChainsPanel({
                     ))}
                   </div>
                 </div>
+              )}
+
+              {!technical && (selectedChain.mitre_techniques.length > 0 || selectedChain.shared_indicators.length > 0) && (
+                <details className="rounded-xl bg-slate-950 border border-slate-800 p-3">
+                  <summary className="text-xs font-semibold text-slate-400 cursor-pointer">
+                    Technical Details (for Security Analysts)
+                  </summary>
+                  <div className="mt-3 space-y-2">
+                    {selectedChain.mitre_techniques.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {selectedChain.mitre_techniques.map((t) => (
+                          <Badge key={t} className="bg-indigo-500/20 text-indigo-300 border-indigo-500/30">
+                            {t}
+                          </Badge>
+                        ))}
+                      </div>
+                    )}
+                    <div className="space-y-1 max-h-32 overflow-y-auto">
+                      {selectedChain.shared_indicators.map((raw, i) => (
+                        <p key={`${raw}-${i}`} className="text-[11px] font-mono text-slate-400 break-all">
+                          {raw}
+                        </p>
+                      ))}
+                    </div>
+                  </div>
+                </details>
               )}
 
               <div>
