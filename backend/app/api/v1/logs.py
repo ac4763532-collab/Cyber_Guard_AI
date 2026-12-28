@@ -338,8 +338,14 @@ def _parse_evtx_bytes(raw_bytes: bytes, max_records: int = 150) -> list[dict[str
             tf.write(raw_bytes)
             tmp_path = Path(tf.name)
 
+        suspicious_entries: list[dict[str, Any]] = []
+        benign_entries: list[dict[str, Any]] = []
+        scanned = 0
         with Evtx(str(tmp_path)) as log:
             for record in log.records():
+                scanned += 1
+                if scanned > 2000:
+                    break
                 try:
                     xml_str = record.xml().replace("\x00", "")
                     root = ET.fromstring(xml_str)
@@ -418,7 +424,7 @@ def _parse_evtx_bytes(raw_bytes: bytes, max_records: int = 150) -> list[dict[str
                     if command_line:
                         summary_parts.append(f"Cmd={command_line[:180]}")
 
-                    entries.append({
+                    item = {
                         **event_data,
                         "EventID": event_id,
                         "Channel": channel,
@@ -438,11 +444,16 @@ def _parse_evtx_bytes(raw_bytes: bytes, max_records: int = 150) -> list[dict[str
                         "channel": channel,
                         "message": " | ".join(summary_parts),
                         "event_data": event_data,
-                    })
-                    if len(entries) >= max_records:
+                    }
+                    if sev in ("critical", "high", "medium"):
+                        suspicious_entries.append(item)
+                    elif len(benign_entries) < max_records:
+                        benign_entries.append(item)
+                    if len(suspicious_entries) >= max_records:
                         break
                 except Exception:
                     continue
+        entries = (suspicious_entries + benign_entries)[:max_records]
     except Exception as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -578,14 +589,38 @@ async def upload_logs(
             "manual_log_entry"
         ))
         outcome = str(entry.get("outcome") or ("failure" if "fail" in msg_lower or "denied" in msg_lower or "error" in msg_lower else "success"))
-        severity_str = str(entry.get("severity") or (
-            "critical" if any(k in msg_lower for k in ["critical", "mimikatz", "lsass", "vssadmin delete", "wevtutil cl", "ransom"]) else
-            "high" if any(k in msg_lower for k in ["sudo", "powershell", "-enc", "4625", "4672", "1102", "4697", "7045", "failed password", "invalid user", "certutil", "mshta", "privilege"]) else
-            "medium" if any(k in msg_lower for k in ["fail", "error", "denied", "warning", "4688", "4104"]) else
+        computed_sev_str = (
+            "critical" if any(k in msg_lower for k in [
+                "critical", "mimikatz", "sekurlsa", "lsass", "procdump",
+                "vssadmin delete", "wevtutil cl", "clear-eventlog", "ransom",
+                "reverse shell", "meterpreter", "1102",
+            ]) else
+            "high" if any(k in msg_lower for k in [
+                "sudo", "powershell", "-enc", "-encodedcommand", "4625", "4672",
+                "4697", "4698", "4720", "4732", "7045", "failed password",
+                "invalid user", "authentication failure", "certutil", "mshta",
+                "rundll32", "regsvr32", "bitsadmin", "privilege", "brute force",
+                "bruteforce", "sql injection", "sqli", "union select", "xss",
+                "cobalt", "beacon", "exfiltration", "port scan", "nmap",
+                "sqlmap", "hydra", "exploit", "malware", "trojan", "backdoor",
+                "rootkit", "keylogger", "unauthorized", "schtasks", "sc create",
+                "net localgroup", "net user", "whoami",
+            ]) else
+            "medium" if any(k in msg_lower for k in [
+                "fail", "error", "denied", "warning", "suspicious",
+                "4688", "4104", "4768", "4769", "4776", "5140", "5145",
+            ]) else
             "info"
-        )).strip().lower()
+        )
+        entry_sev_str = str(entry.get("severity") or "info").strip().lower()
+        sev_order = {"info": 0, "low": 1, "medium": 2, "high": 3, "critical": 4}
+        best_sev_str = (
+            computed_sev_str
+            if sev_order.get(computed_sev_str, 0) >= sev_order.get(entry_sev_str, 0)
+            else entry_sev_str
+        )
         try:
-            severity = EventSeverity(severity_str)
+            severity = EventSeverity(best_sev_str)
         except Exception:
             severity = EventSeverity.INFO
 
@@ -746,6 +781,69 @@ def _authorize_and_build_log_file(
         "text/plain"
     )
     return ev, file_bytes, out_name, media_type
+
+
+@router.post("/events/{event_id}/redetect", summary="Re-run log threat detection on a stored log event")
+def redetect_log_event(
+    event_id: uuid.UUID,
+    db: DBDep,
+    current_user: CurrentActiveUser,
+) -> dict[str, Any]:
+    workspace = _get_user_workspace(db, current_user)
+    ev = db.execute(
+        select(SecurityEvent).where(
+            SecurityEvent.id == event_id,
+            SecurityEvent.workspace_id == workspace.id,
+        )
+    ).scalar_one_or_none()
+    if ev is None:
+        raise HTTPException(status_code=404, detail="Log event not found.")
+
+    raw = ev.raw_payload if isinstance(ev.raw_payload, dict) else {}
+    msg_lower = (
+        str(raw.get("message") or raw.get("raw") or "")
+        + " "
+        + str(ev.process_name or "")
+        + " "
+        + str(ev.event_type or "")
+        + " "
+        + json.dumps(raw, default=str)
+    ).lower()
+
+    sev_rank = {
+        EventSeverity.INFO: 0,
+        EventSeverity.LOW: 1,
+        EventSeverity.MEDIUM: 2,
+        EventSeverity.HIGH: 3,
+        EventSeverity.CRITICAL: 4,
+    }
+    if any(k in msg_lower for k in ["critical", "mimikatz", "sekurlsa", "lsass", "procdump", "vssadmin delete", "wevtutil cl", "clear-eventlog", "ransom", "reverse shell", "meterpreter", "1102"]):
+        if sev_rank[EventSeverity.CRITICAL] > sev_rank.get(ev.severity, 0):
+            ev.severity = EventSeverity.CRITICAL
+    elif any(k in msg_lower for k in ["sudo", "powershell", "-enc", "4625", "4672", "4697", "4698", "4720", "4732", "7045", "failed password", "invalid user", "authentication failure", "certutil", "mshta", "rundll32", "regsvr32", "bitsadmin", "privilege", "brute force", "bruteforce", "sql injection", "sqli", "xss", "cobalt", "beacon", "exfiltration", "port scan", "nmap", "sqlmap", "hydra", "exploit", "malware", "trojan", "backdoor", "rootkit", "keylogger", "unauthorized", "schtasks", "sc create", "net localgroup", "net user", "whoami"]):
+        if sev_rank[EventSeverity.HIGH] > sev_rank.get(ev.severity, 0):
+            ev.severity = EventSeverity.HIGH
+    elif any(k in msg_lower for k in ["fail", "error", "denied", "warning", "suspicious", "4688", "4104", "4768", "4769", "4776", "5140", "5145"]):
+        if sev_rank[EventSeverity.MEDIUM] > sev_rank.get(ev.severity, 0):
+            ev.severity = EventSeverity.MEDIUM
+
+    from app.agents.base import AgentContext
+    from app.agents.log_analysis import LogAnalysisAgent
+
+    agent = LogAnalysisAgent(config={})
+    res = agent.process(AgentContext(db=db, event=ev, source=None, workspace_id=workspace.id))
+    for f in res.findings:
+        f.workspace_id = workspace.id
+        db.add(f)
+        if sev_rank.get(f.severity, 0) > sev_rank.get(ev.severity, 0):
+            ev.severity = f.severity
+
+    db.commit()
+    return {
+        "event_id": str(ev.id),
+        "severity": ev.severity.value if hasattr(ev.severity, "value") else str(ev.severity),
+        "findings_count": len(res.findings),
+    }
 
 
 @router.get("/events/{event_id}/download", summary="Download an analyzed log file (.evtx, .csv, .json, .log)")

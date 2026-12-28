@@ -525,6 +525,8 @@ class MaliciousCommandAndEventRule(BaseRule):
         "wbadmin delete",
         "bcdedit /set",
         "ransom",
+        "reverse shell",
+        "meterpreter",
     )
     _HIGH_PATTERNS = (
         "powershell",
@@ -542,8 +544,32 @@ class MaliciousCommandAndEventRule(BaseRule):
         "bash -i",
         "/dev/tcp/",
         "chmod +x",
+        "brute force",
+        "bruteforce",
+        "sql injection",
+        "sqli",
+        "union select",
+        "port scan",
+        "nmap",
+        "sqlmap",
+        "hydra",
+        "cobalt",
+        "exfiltration",
+        "malware",
+        "trojan",
+        "backdoor",
+        "rootkit",
+        "keylogger",
+        "schtasks",
+        "sc create",
+        "net localgroup",
+        "net user",
+        "whoami",
+        "failed password",
+        "invalid user",
+        "authentication failure",
     )
-    _HIGH_EVENT_IDS = frozenset({"1102", "4697", "7045", "4720", "4732"})
+    _HIGH_EVENT_IDS = frozenset({"1102", "4625", "4672", "4697", "4698", "4720", "4732", "7045"})
 
     def evaluate(self, context: AgentContext) -> FindingSpec | None:
         event = context.event

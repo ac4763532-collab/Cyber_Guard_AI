@@ -123,16 +123,26 @@ export default function LogMonitoring() {
     toast.success("Log audit trail exported for compliance reporting.");
   };
 
-  const handleReDetectLog = (log: LogEventItem) => {
+  const handleReDetectLog = async (log: LogEventItem) => {
     setReDetectingLogId(log.id);
-    setTimeout(() => {
-      setReDetectingLogId(null);
-      if (log.severity === "high" || log.severity === "critical") {
+    try {
+      const res = await api.post<{ event_id: string; severity: string; findings_count: number }>(
+        `/logs/events/${log.id}/redetect`
+      );
+      await refetch();
+      const sev = (res.data?.severity || log.severity || "").toLowerCase();
+      if (sev === "high" || sev === "critical") {
         toast.error(`CyberGuard AI Re-scan: Threat confirmed for ${log.title || log.event_type}. Action recommended.`);
+      } else if (sev === "medium") {
+        toast.warning(`CyberGuard AI Re-scan: Suspicious behavior detected for ${log.title || log.event_type}.`);
       } else {
-        toast.success(`CyberGuard AI Re-scan: Verified Safe & Benign for ${log.title || 'system event'}.`);
+        toast.success(`CyberGuard AI Re-scan: Verified Safe & Benign for ${log.title || "system event"}.`);
       }
-    }, 900);
+    } catch {
+      toast.error("Failed to re-scan log event.");
+    } finally {
+      setReDetectingLogId(null);
+    }
   };
 
   const threatInFeed = summary.events.filter(e => e.severity === "high" || e.severity === "critical");
