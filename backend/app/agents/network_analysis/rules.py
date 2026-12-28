@@ -127,8 +127,8 @@ class PortScanRule(BaseRule):
     """
     name = "network.port_scan"
 
-    def __init__(self, threshold: int = 20, window_seconds: int = 60) -> None:
-        self._threshold = max(5, threshold)
+    def __init__(self, threshold: int = 8, window_seconds: int = 60) -> None:
+        self._threshold = max(4, threshold)
         self._window_seconds = max(10, window_seconds)
 
     def evaluate(self, context: AgentContext) -> FindingSpec | None:
@@ -396,18 +396,31 @@ _COMMON_PORTS = frozenset({80, 443, 22, 53, 25, 587, 993, 465, 587})
 #: Ports that are rarely legitimate outbound and often C2.
 _SUSPICIOUS_PORTS = frozenset({
     23,      # telnet
+    445,     # SMB
+    1080,    # SOCKS
+    1337,    # classic C2 / leet port
+    1433,    # MSSQL
     2323,    # telnet alt
+    3306,    # MySQL
+    3389,    # RDP — suspicious if outbound
     4444,    # Metasploit default
     5555,    # Android ADB default
-    6667,    # IRC
+    5900,    # VNC
+    5985,    # WinRM HTTP
+    5986,    # WinRM HTTPS
     6666,    # IRC alt
+    6667,    # IRC
+    6668,    # IRC alt
+    6669,    # IRC alt
+    7777,    # common C2
+    8444,    # alt C2
+    8888,    # alt C2
     9001,    # Tor
     9030,    # Tor
-    31337,   # classic backdoor
+    9999,    # common C2
     12345,   # NetBus
+    31337,   # classic backdoor
     54321,   # classic backdoor
-    1080,    # SOCKS
-    3389,    # RDP — suspicious if outbound
 })
 
 #: TLDs that are heavily abused.
@@ -464,12 +477,16 @@ class SuspiciousOutboundRule(BaseRule):
         if not reasons:
             return None
 
-        # Severity: raw IP + bad port = HIGH; single signal = MEDIUM
+        # Severity: any explicit suspicious port, abused TLD, or 2+ signals = HIGH
+        has_high_signal = any(
+            r.startswith("suspicious_port:") or r.startswith("abused_tld:")
+            for r in reasons
+        )
         severity = (
-            EventSeverity.HIGH if len(reasons) >= 2
+            EventSeverity.HIGH if (has_high_signal or len(reasons) >= 2)
             else EventSeverity.MEDIUM
         )
-        confidence = min(0.90, 0.60 + 0.10 * len(reasons))
+        confidence = min(0.92, (0.75 if has_high_signal else 0.60) + 0.08 * len(reasons))
 
         return FindingSpec(
             rule_id=self.name,

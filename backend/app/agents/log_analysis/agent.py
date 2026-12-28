@@ -46,6 +46,7 @@ from app.agents.log_analysis.rules import (
     AccountModificationRule,
     BaseRule,
     FailedLoginBurstRule,
+    MaliciousCommandAndEventRule,
     PrivilegeEscalationRule,
     SuspiciousFileAccessRule,
     UnusualLoginRule,
@@ -93,6 +94,7 @@ class LogAnalysisAgent(BaseAgent):
             AccountModificationRule(),
             SuspiciousFileAccessRule(),
             UnusualLoginRule(),
+            MaliciousCommandAndEventRule(),
         ]
 
     def process(self, context: AgentContext) -> AgentResult:

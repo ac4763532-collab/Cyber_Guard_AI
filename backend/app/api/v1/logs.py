@@ -646,6 +646,8 @@ async def upload_logs(
                 db.add(f)
                 if sev_rank.get(f.severity, 0) > sev_rank.get(event.severity, 0):
                     event.severity = f.severity
+        elif event.severity in (EventSeverity.HIGH, EventSeverity.CRITICAL):
+            flagged += 1
 
     db.flush()
     try:

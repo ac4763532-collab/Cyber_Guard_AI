@@ -542,23 +542,26 @@ class PhishingLanguageRule(BaseRule):
         "urgency": [
             "urgent", "immediate action", "act now", "within 24 hours",
             "within 48 hours", "expire", "last chance", "final notice",
-            "time-sensitive", "asap",
+            "time-sensitive", "asap", "action required", "security alert",
         ],
         "credential": [
-            "verify your account", "confirm your identity",
-            "confirm your password", "click to verify",
+            "verify your account", "verify your email", "confirm your identity",
+            "confirm your password", "reset your password", "password reset",
+            "click to verify", "click here", "login to your account",
             "update your payment", "re-enter your", "validate your account",
-            "unlock your account", "reactivate your account",
+            "unlock your account", "reactivate your account", "unusual sign-in",
+            "unusual login",
         ],
         "financial": [
             "wire transfer", "you've won", "you have won", "claim your refund",
             "tax refund", "inheritance", "unclaimed funds", "bank details",
-            "gift card", "bitcoin", "cryptocurrency payment",
+            "gift card", "bitcoin", "cryptocurrency payment", "overdue invoice",
+            "payment failed", "docusign",
         ],
         "threat": [
             "account will be suspended", "account has been suspended",
-            "avoid suspension", "failure to respond", "legal action",
-            "unauthorized access", "someone has accessed",
+            "account locked", "avoid suspension", "failure to respond",
+            "legal action", "unauthorized access", "someone has accessed",
         ],
     }
 
@@ -591,12 +594,13 @@ class PhishingLanguageRule(BaseRule):
             return None
 
         category_count = len(matched)
+        has_urls = bool(_extract_urls(payload))
         severity = (
-            EventSeverity.HIGH if category_count >= 3
-            else EventSeverity.MEDIUM if category_count == 2
+            EventSeverity.HIGH if category_count >= 2
+            else EventSeverity.MEDIUM if (category_count == 1 and has_urls)
             else EventSeverity.LOW
         )
-        confidence = min(0.90, 0.55 + 0.10 * category_count)
+        confidence = min(0.92, 0.62 + 0.12 * category_count)
 
         return FindingSpec(
             rule_id=self.name,

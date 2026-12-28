@@ -506,6 +506,100 @@ class UnusualLoginRule(BaseRule):
         )
 
 
+class MaliciousCommandAndEventRule(BaseRule):
+    """
+    Detects dangerous commands, credential dumping, audit-log clearing,
+    and critical Windows/Linux security event IDs inside uploaded or
+    streamed logs even when they occur as single events.
+    """
+    name = "log.malicious_command_or_event"
+
+    _CRITICAL_PATTERNS = (
+        "mimikatz",
+        "sekurlsa",
+        "lsass",
+        "procdump",
+        "wevtutil cl",
+        "clear-eventlog",
+        "vssadmin delete",
+        "wbadmin delete",
+        "bcdedit /set",
+        "ransom",
+    )
+    _HIGH_PATTERNS = (
+        "powershell",
+        "-enc ",
+        "-encodedcommand",
+        "downloadstring",
+        "invoke-expression",
+        "certutil",
+        "mshta",
+        "rundll32",
+        "regsvr32",
+        "bitsadmin",
+        "wmic process call create",
+        "nc -e",
+        "bash -i",
+        "/dev/tcp/",
+        "chmod +x",
+    )
+    _HIGH_EVENT_IDS = frozenset({"1102", "4697", "7045", "4720", "4732"})
+
+    def evaluate(self, context: AgentContext) -> FindingSpec | None:
+        event = context.event
+        raw = event.raw_payload if isinstance(event.raw_payload, dict) else {}
+        parts = [
+            str(raw.get("message") or ""),
+            str(raw.get("raw") or ""),
+            str(raw.get("command_line") or ""),
+            str(raw.get("CommandLine") or ""),
+            str(event.process_name or ""),
+            str(event.event_type or ""),
+        ]
+        blob = " ".join(parts).lower()
+        ev_id = str(raw.get("event_id") or raw.get("EventID") or "").strip()
+
+        matched_crit = [p for p in self._CRITICAL_PATTERNS if p in blob]
+        matched_high = [p for p in self._HIGH_PATTERNS if p in blob]
+
+        if matched_crit or ev_id == "1102":
+            severity = EventSeverity.CRITICAL
+            confidence = 0.94
+            reason = f"Critical indicator(s): {', '.join(matched_crit or ['Event ID 1102 (Audit Log Cleared)'])}"
+            mitre = ["T1003", "T1070.001"]
+        elif matched_high or ev_id in self._HIGH_EVENT_IDS:
+            severity = EventSeverity.HIGH
+            confidence = 0.86
+            reason = f"Suspicious command/event: {', '.join(matched_high or [f'Event ID {ev_id}'])}"
+            mitre = ["T1059", "T1543.003"]
+        elif event.severity in (EventSeverity.HIGH, EventSeverity.CRITICAL):
+            severity = event.severity
+            confidence = 0.80
+            reason = f"High-severity security event ({event.event_type})"
+            mitre = ["T1078"]
+        else:
+            return None
+
+        return FindingSpec(
+            rule_id=self.name,
+            title=f"Dangerous log activity detected on {event.hostname or 'host'}",
+            severity=severity,
+            category=FindingCategory.MALWARE if matched_crit or matched_high else FindingCategory.SUSPICIOUS_LOGIN,
+            confidence=confidence,
+            event_ids=[event.id],
+            evidence={
+                "event_id": ev_id or None,
+                "process_name": event.process_name,
+                "username": event.username,
+                "hostname": event.hostname,
+                "matched_patterns": (matched_crit + matched_high)[:10],
+            },
+            description=reason,
+            mitre_techniques=mitre,
+            dedup_hint=f"cmd={ev_id or (matched_crit + matched_high)[0] if (matched_crit or matched_high) else event.event_type}|host={event.hostname or 'unknown'}",
+        )
+
+
 # ============================================================================
 # EXPORTS
 # ============================================================================
@@ -518,4 +612,5 @@ __all__ = [
     "AccountModificationRule",
     "SuspiciousFileAccessRule",
     "UnusualLoginRule",
+    "MaliciousCommandAndEventRule",
 ]
