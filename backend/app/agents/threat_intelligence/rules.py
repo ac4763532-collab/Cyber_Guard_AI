@@ -135,21 +135,40 @@ def _aggregate_verdict(
     return malicious_count, max_score, max_confidence, malicious_providers
 
 
+_TRUSTED_INFRA_DOMAINS = frozenset({
+    "w3.org", "schema.org", "google.com", "googleapis.com", "gstatic.com",
+    "gmail.com", "microsoft.com", "live.com", "outlook.com", "office.com",
+    "apple.com", "icloud.com", "amazon.com", "amazonaws.com", "adobe.com",
+    "github.com", "githubusercontent.com", "linkedin.com", "naukri.com",
+    "sendgrid.net", "mailchimp.com", "cloudflare.com", "cloudfront.net",
+    "akamai.net", "akamaized.net", "useinsider.com",
+})
+
+
+def _is_trusted_domain(ioc_value: str) -> bool:
+    d = (ioc_value or "").strip().lower()
+    return any(d == t or d.endswith("." + t) for t in _TRUSTED_INFRA_DOMAINS)
+
+
 def _should_fire(
     malicious_count: int,
     max_score: int,
     max_confidence: float,
+    ioc_value: str = "",
 ) -> bool:
     """
     Decide whether the aggregate signal is strong enough to fire.
 
-    - 2+ providers say malicious → always fire
+    - Trusted well-known domains require 2+ independent providers
+    - 2+ providers say malicious → fire
     - 1 provider says malicious with high confidence (≥0.85) and
       score (≥70) → fire
     - Otherwise → not strong enough
     """
     if malicious_count >= 2:
         return True
+    if _is_trusted_domain(ioc_value):
+        return False
     if malicious_count == 1 and max_confidence >= 0.85 and max_score >= 70:
         return True
     return False
@@ -220,7 +239,7 @@ class MaliciousIpRule(BaseVerdictRule):
         malicious_count, max_score, max_confidence, malicious_providers = _aggregate_verdict(
             provider_results,
         )
-        if not _should_fire(malicious_count, max_score, max_confidence):
+        if not _should_fire(malicious_count, max_score, max_confidence, ioc_value=ioc_value):
             return None
 
         provider_names = [r.provider for r in malicious_providers]
@@ -270,7 +289,7 @@ class MaliciousDomainRule(BaseVerdictRule):
         malicious_count, max_score, max_confidence, malicious_providers = _aggregate_verdict(
             provider_results,
         )
-        if not _should_fire(malicious_count, max_score, max_confidence):
+        if not _should_fire(malicious_count, max_score, max_confidence, ioc_value=ioc_value):
             return None
 
         provider_names = [r.provider for r in malicious_providers]
@@ -320,7 +339,7 @@ class MaliciousUrlRule(BaseVerdictRule):
         malicious_count, max_score, max_confidence, malicious_providers = _aggregate_verdict(
             provider_results,
         )
-        if not _should_fire(malicious_count, max_score, max_confidence):
+        if not _should_fire(malicious_count, max_score, max_confidence, ioc_value=ioc_value):
             return None
 
         provider_names = [r.provider for r in malicious_providers]
@@ -370,7 +389,7 @@ class MaliciousHashRule(BaseVerdictRule):
         malicious_count, max_score, max_confidence, malicious_providers = _aggregate_verdict(
             provider_results,
         )
-        if not _should_fire(malicious_count, max_score, max_confidence):
+        if not _should_fire(malicious_count, max_score, max_confidence, ioc_value=ioc_value):
             return None
 
         provider_names = [r.provider for r in malicious_providers]

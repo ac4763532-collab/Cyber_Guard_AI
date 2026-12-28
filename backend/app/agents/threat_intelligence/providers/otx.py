@@ -90,10 +90,12 @@ class OTXProvider(ThreatIntelProvider):
         pulse_info = data.get("pulse_info", {})
         pulse_count = int(pulse_info.get("count", 0))
 
-        # OTX pulses represent community threat reports
+        # OTX pulses represent community threat reports — cap standalone confidence
+        # at 0.70 so OTX corroborates other providers rather than firing solo alerts
+        # on popular legitimate domains that appear in historical pulses.
         malicious = pulse_count >= 1
         score = min(100, pulse_count * 20)
-        confidence = min(0.95, 0.5 + (pulse_count * 0.1)) if pulse_count > 0 else 0.2
+        confidence = min(0.70, 0.45 + (pulse_count * 0.05)) if pulse_count > 0 else 0.2
 
         pulses = pulse_info.get("pulses", [])
         pulse_names = [p.get("name") for p in pulses[:3] if p.get("name")]

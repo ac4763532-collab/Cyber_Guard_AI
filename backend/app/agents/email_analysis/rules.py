@@ -154,7 +154,7 @@ class SpoofedAuthRule(BaseRule):
     name = "email.spoofed_auth"
 
     _FAILURE_RE = re.compile(
-        r"(spf|dkim|dmarc)\s*=\s*(fail|softfail|none|neutral|permerror|temperror)",
+        r"(spf|dkim|dmarc)\s*=\s*(fail|softfail|permerror)",
         re.IGNORECASE,
     )
 
@@ -173,14 +173,18 @@ class SpoofedAuthRule(BaseRule):
         if not failures:
             return None
 
-        # Confidence and severity by failure count
-        count = len(failures)
-        if count >= 2:
+        # Confidence and severity by hard-failure count
+        hard_fails = [f for f in failures if f["result"] == "fail"]
+        if len(hard_fails) >= 2:
             severity = EventSeverity.HIGH
             confidence = 0.90
-        else:
+        elif len(hard_fails) == 1:
             severity = EventSeverity.MEDIUM
             confidence = 0.75
+        else:
+            # Softfail/permerror alone is common on forwarded mail — keep low
+            severity = EventSeverity.LOW
+            confidence = 0.55
 
         protocols = sorted({f["protocol"] for f in failures})
 
@@ -644,7 +648,12 @@ class ReplyToMismatchRule(BaseRule):
         if not from_domain or not reply_domain:
             return None
 
-        if from_domain == reply_domain:
+        if (
+            from_domain == reply_domain
+            or from_domain.endswith("." + reply_domain)
+            or reply_domain.endswith("." + from_domain)
+            or from_domain.split(".")[-2:] == reply_domain.split(".")[-2:]
+        ):
             return None
 
         return FindingSpec(

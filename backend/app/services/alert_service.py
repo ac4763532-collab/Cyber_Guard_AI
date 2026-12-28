@@ -183,7 +183,7 @@ logger = get_logger(__name__)
 _ALERT_FP_VERSION = "v1"
 
 #: Promotion thresholds (in addition to the config-driven settings below)
-_MIN_CONFIDENCE_FOR_MEDIUM = 0.8
+_MIN_CONFIDENCE_FOR_MEDIUM = 0.90
 
 #: SLA deadlines per severity (hours). If exceeded, ``is_sla_breached``
 #: returns True.
